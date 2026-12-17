@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -35,6 +36,7 @@ type sysProxySnapshot struct {
 	HadOverride   bool            `json:"had_override"`
 	HadACU        bool            `json:"had_acu"`
 	Darwin        json.RawMessage `json:"darwin,omitempty"`
+	GNOME         json.RawMessage `json:"gnome,omitempty"`
 }
 
 // ── Backup / restore на диск (crash-safe) ────────────────────────────────────
@@ -44,8 +46,20 @@ func (a *App) sysProxyBackupPath() string {
 }
 
 func (a *App) saveSysProxyBackup(s sysProxySnapshot) error {
-	data, _ := json.MarshalIndent(s, "", "  ")
-	return os.WriteFile(a.sysProxyBackupPath(), data, 0600)
+	file, err := os.CreateTemp(a.baseDir, "system-proxy-backup-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	err = json.NewEncoder(file).Encode(s)
+	if err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err := errors.Join(err, closeErr); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), a.sysProxyBackupPath())
 }
 
 func (a *App) loadSysProxyBackup() (sysProxySnapshot, bool) {
@@ -73,7 +87,7 @@ func (a *App) ConfirmDialog(title, message string) bool {
 	btn, _ := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
 		Type:          runtime.QuestionDialog,
 		Title:         title,
-		Message:       message,
+		Message:       nativeDialogMessage(message),
 		Buttons:       []string{"OK", "Отмена"},
 		DefaultButton: "OK",
 		CancelButton:  "Отмена",
@@ -97,8 +111,16 @@ func (a *App) SystemProxySupported() bool {
 // и направляет WinINET на него.
 // Возвращает пустую строку при успехе, иначе — текст ошибки для UI.
 func (a *App) SystemProxyEnable() string {
+	a.sysProxyMu.Lock()
+	defer a.sysProxyMu.Unlock()
 	if a.sysProxyOn.Load() {
 		return "" // уже включён
+	}
+	if previous, ok := a.loadSysProxyBackup(); ok {
+		if err := sysProxyRestore(previous); err != nil {
+			return "восстановление прежних настроек прокси: " + err.Error()
+		}
+		a.clearSysProxyBackup()
 	}
 
 	// Поднимаем отдельный листенер без auth на рандомном порту.
@@ -113,20 +135,16 @@ func (a *App) SystemProxyEnable() string {
 	handler := newSysProxyHandler(a.proxy)
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
 	go srv.Serve(ln)
-	a.sysProxyMu.Lock()
 	a.sysProxyLn = ln
 	a.sysProxySrv = srv
 	a.sysProxyHTTP = handler
-	a.sysProxyMu.Unlock()
 
 	// cleanup закрывает листенер, сервер и пул соединений транспорта и
 	// обнуляет состояние — чтобы не оставить висящий листенер/утечку.
 	cleanup := func() {
 		srv.Close()
 		handler.Close()
-		a.sysProxyMu.Lock()
 		a.sysProxyLn, a.sysProxySrv, a.sysProxyHTTP = nil, nil, nil
-		a.sysProxyMu.Unlock()
 	}
 
 	// Снимаем текущее состояние WinINET — для восстановления при отключении/крэше.
@@ -170,13 +188,13 @@ func (a *App) SystemProxyEnable() string {
 func (a *App) SystemProxyDisable() {
 	// Закрываем отдельный листенер системного прокси.
 	a.sysProxyMu.Lock()
+	defer a.sysProxyMu.Unlock()
 	srv := a.sysProxySrv
 	ln := a.sysProxyLn
 	handler := a.sysProxyHTTP
 	a.sysProxySrv = nil
 	a.sysProxyLn = nil
 	a.sysProxyHTTP = nil
-	a.sysProxyMu.Unlock()
 	if srv != nil {
 		srv.Close() // прерывает все in-flight соединения
 	}

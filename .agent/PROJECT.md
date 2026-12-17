@@ -7,10 +7,10 @@ spawns `wdtt-client.exe` as a child process (WireGuard-over-VK-TURN or desktop R
 its stdout for events, and wraps it with SOCKS5/HTTP proxies (`proxy.go`, gvisor netstack, no admin).
 RAW (`raw.go`) pumps raw IP between that netstack and the engine's local UDP socket; the engine side
 is a local layer extension (`-mode raw`). Rule-based routing (`ruleset_manager.go`) filters traffic;
-Windows system proxy (`system_proxy.go` + `syscall_windows.go`) redirects WinINET traffic.
+System proxy (`system_proxy.go`) uses WinINET, networksetup or GNOME GSettings.
 Deploy/remove push the embedded `wdtt-server` to a VPS over SSH (`golang.org/x/crypto/ssh`) with
 fingerprint verification. VK captcha/login are solved in native WebView2 (Windows) / WKWebView (macOS)
-windows; VK account TURN credentials are fetched with the VK API and injected through engine stdin.
+or WebKitGTK (Linux) windows; VK account TURN credentials are fetched through the VK API.
 `go_client/` and `server_src/` are two separate Go modules auto-synced from the upstream Android repo.
 
 ## Constraints & non-goals (hard requirements; things deliberately unsupported)
@@ -23,6 +23,7 @@ windows; VK account TURN credentials are fetched with the VK API and injected th
 - Educational project; no production guarantees. License GPL-3.0 — check compat before adding deps.
 - macOS system proxy IS supported (syscall_darwin.go, networksetup web/secure proxy for all services);
   SOCKS5 127.0.0.1:1080 / HTTP 127.0.0.1:1081 also available. GPU-accel toggle is Windows-only (gpuSupported false on darwin).
+- Linux build: `bash build-linux.sh`; GTK 3 + WebKitGTK 4.1 + Ayatana AppIndicator; Linux Go tests use `-tags webkit2_41`.
 - server_src compiles for linux/amd64 only; its `go test` cannot run on a Windows host.
 
 ## Glossary (domain terms with exact meanings — misreading one produces wrong code)

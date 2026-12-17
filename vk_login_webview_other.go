@@ -1,9 +1,9 @@
-//go:build !windows && !darwin
+//go:build !windows && !darwin && (!linux || !cgo)
 
 package main
 
 import "errors"
 
-func openVkLoginWebView(baseDir string) (string, error) {
-	return "", errors.New("VK login is supported on Windows and macOS only")
+func openVkLoginWebView(baseDir string, _ bool) (string, error) {
+	return "", errors.New("VK login requires a native webview")
 }

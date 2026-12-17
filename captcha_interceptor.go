@@ -1,5 +1,15 @@
 package main
 
+// Мост для WebKit (WKWebView и WebKitGTK), где вызовы обрабатывает messageHandlers.
+const captchaBridgeShimJS = `
+window.wdttCaptchaSuccess = function(token) {
+    window.webkit.messageHandlers.wdttCaptchaSuccess.postMessage(String(token));
+};
+window.wdttCaptchaError = function(err) {
+    window.webkit.messageHandlers.wdttCaptchaError.postMessage(String(err));
+};
+`
+
 // captchaInterceptorJS перехватывает решение ручной VK-капчи внутри нативного
 // вебвью. Страница id.vk.ru/not_robot_captcha никак не показывает токен
 // пользователю — он приходит только в ответе фонового запроса

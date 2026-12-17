@@ -3,3 +3,5 @@
 go_client/** text eol=lf
 server_src/** text eol=lf
 .agent/local/** text eol=lf
+build-linux.sh text eol=lf
+build/linux/** text eol=lf

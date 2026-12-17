@@ -18,7 +18,7 @@ import (
 
 // openVkLoginWebView mirrors the Windows login window using WKWebView. The
 // default WKWebsiteDataStore is persistent, so the VK session survives restarts.
-func openVkLoginWebView(baseDir string) (string, error) {
+func openVkLoginWebView(baseDir string, _ bool) (string, error) {
 	_ = baseDir
 
 	var once sync.Once

@@ -219,7 +219,7 @@ window.addEventListener('load', async () => {
     const exeExists = await window.go.main.App.GetClientExeExists();
     const binEl = document.getElementById('bin-status');
     if (!exeExists) {
-      binEl.textContent = '⚠  wdtt-client.exe не найден';
+      binEl.textContent = '⚠  Движок туннеля не найден';
       binEl.className = 'bin-status err';
     } else {
       binEl.textContent = '';
