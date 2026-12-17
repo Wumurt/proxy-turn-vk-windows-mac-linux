@@ -1,10 +1,10 @@
 # State — the single source of "now". Rewritten IN FULL at every session END. Cap: 40 lines.
 <!-- History belongs in journal/. Contradicts git log/journal? Trust git, note the crash there. -->
 
-Session: 36
+Session: 37
 Focus: WinDTT — Wails GUI client for a WireGuard/RAW-over-VK-TURN tunnel on Windows, macOS and Linux
-Active: none. S36 ships Linux build tooling and Ubuntu 26.04 x86-64 packages with WebKitGTK,
-        GNOME proxy recovery, Ayatana tray integration and XDG config. Local tests and package smoke passed.
+Active: none. S37 captured three WinDTT interface screenshots on Ubuntu 26.04 and added them
+        to the README. The routing example uses documentation-only domains and addresses.
 Next: (1) Linux native GNOME tray and live VK/VPS smoke; (2) run Linux ARM64 CI;
       (3) continue issue #13 live VPS and fresh-export smoke; (4) macOS run-check;
       (5) maintenance due: archive stale DECISIONS.
@@ -27,12 +27,11 @@ Blocked: live VK/VPS, ARM64, interactive GNOME shell and macOS unavailable on th
   wake); async tails need withTunnelGen.
 
 ## Recently shipped (≤3 one-liners; anything older lives in the journal)
+- S37: README gallery for connection, proxy and routing screens on Ubuntu 26.04.
 - S36: Ubuntu 26.04 Linux/amd64 .deb and .tar.gz, GNOME proxy, VK WebKitGTK dialogs, XDG storage,
   tray support and GitHub Actions for Linux amd64/arm64.
 - S35: v0.3.8.2 — `handleCritical` passes `gen`; `tunnelStopGeneration` checks generation and sets
   the stop gate under one `tunnelMu` section so stale goroutines cannot stop a new connection.
-- S34: issue #13 / v0.3.8.1 — `setActiveWorkers` updates `lastActiveAt`/`authConfirmed` on positive
-  counts; WRAP_AUTH_TIMEOUT stops only unauthenticated generations; state resets per generation.
 
 ## Recently audited (cleared — stop re-litigating)
 - S31: hostile review of the routing-text diff; 2 real issues fixed (stale textarea after config

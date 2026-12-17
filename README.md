@@ -23,6 +23,16 @@ GUI-клиент для туннеля [WireGuard over VK TURN](https://github.c
 
 Профили подключения сохраняются, переключаются и переименовываются на вкладке **Подключение**.
 
+## Интерфейс
+
+WinDTT 0.3.8.2 на Ubuntu 26.04, тёмная тема.
+
+[![Вкладка «Подключение» с параметрами туннеля и профилями](docs/screenshots/connection.png)](docs/screenshots/connection.png)
+
+| Прокси SOCKS5 и HTTP | Пример правил маршрутизации |
+| --- | --- |
+| [![Вкладка «Прокси» с локальным адресом и портами](docs/screenshots/proxy.png)](docs/screenshots/proxy.png) | [![Вкладка «Маршрутизация» с примерами политик proxy, direct и block](docs/screenshots/routing.png)](docs/screenshots/routing.png) |
+
 ## Возможности
 
 - Подключение по ссылке (`wdtt://`, `qwdtt://`) или вручную; профили подключения
