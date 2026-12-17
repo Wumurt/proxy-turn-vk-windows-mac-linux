@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WinDTT
+Comment=WireGuard over VK TURN
+Exec=windtt
+Icon=windtt
+Terminal=false
+Categories=Network;

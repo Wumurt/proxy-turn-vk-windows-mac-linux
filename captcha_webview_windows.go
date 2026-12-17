@@ -20,7 +20,7 @@ import (
 // вызывать только через `go openCaptchaWebView(...)`. onResult вызывается ровно
 // один раз: токен при успехе, "error:<причина>" при ошибке/отмене — в формате,
 // который уже понимает go_client (vk_auth.go: requestWebViewCaptcha).
-func openCaptchaWebView(redirectURI string, baseDir string, onResult func(result string)) {
+func openCaptchaWebView(redirectURI string, baseDir string, _ bool, onResult func(result string)) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 

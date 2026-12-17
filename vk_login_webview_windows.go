@@ -16,7 +16,7 @@ import (
 // openVkLoginWebView opens a persistent WebView2 profile. The session cookie
 // survives restarts, so a later call can silently obtain a fresh web_token
 // without showing the login form again.
-func openVkLoginWebView(baseDir string) (string, error) {
+func openVkLoginWebView(baseDir string, _ bool) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 

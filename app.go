@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -344,24 +345,26 @@ func deadlineBurstLimit(totalWorkers int) int {
 	return totalWorkers
 }
 
-// extractClientExe распаковывает встроенный wdtt-client.exe во временную папку.
+func clientFilename() string {
+	if goruntime.GOOS == "linux" {
+		return "wdtt-client"
+	}
+	return "wdtt-client.exe"
+}
+
+// Движок пишет wg-turn.conf рядом с собой. Каталог должен быть отдельным
+// для каждого экземпляра приложения и доступным только текущему пользователю.
 func extractClientExe(data []byte) (string, error) {
-	tmpFile, err := os.CreateTemp("", "wdtt-client-*.exe")
+	dir, err := os.MkdirTemp("", "wdtt-client-")
 	if err != nil {
 		return "", err
 	}
-	defer tmpFile.Close()
-	if _, err := tmpFile.Write(data); err != nil {
-		os.Remove(tmpFile.Name())
+	path := filepath.Join(dir, clientFilename())
+	if err := os.WriteFile(path, data, 0o700); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", err
 	}
-	// На Windows это no-op (там нет exec-бита), на macOS/Linux — обязательно,
-	// иначе exec.Command() падает с "permission denied".
-	if err := os.Chmod(tmpFile.Name(), 0o755); err != nil {
-		os.Remove(tmpFile.Name())
-		return "", err
-	}
-	return tmpFile.Name(), nil
+	return path, nil
 }
 
 // NewAppWithExe создаёт App с явным путём к wdtt-client.exe (из embed).
@@ -383,15 +386,15 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
 	// Определяем пути
-	exe, _ := os.Executable()
-	a.baseDir = filepath.Dir(exe)
-	a.configFile = filepath.Join(a.baseDir, "windtt_config.json")
+	a.configFile = configFilePath()
+	a.baseDir = filepath.Dir(a.configFile)
 	a.ruleset = NewRulesetManager(a.baseDir)
 
 	if a.overrideClientExe != "" {
 		a.clientExe = a.overrideClientExe
 	} else {
-		a.clientExe = filepath.Join(a.baseDir, "wdtt-client.exe")
+		exe, _ := os.Executable()
+		a.clientExe = filepath.Join(filepath.Dir(exe), clientFilename())
 	}
 
 	// Загружаем конфиг
@@ -483,11 +486,15 @@ func (a *App) beforeClose(ctx context.Context) bool {
 		msg = "Закрыть WinDTT?"
 	}
 
+	buttons := []string{"Закрыть", "Отмена"}
+	if trayAvailable() {
+		buttons = append([]string{"В трей"}, buttons...)
+	}
 	btn, _ := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
 		Type:          runtime.QuestionDialog,
 		Title:         "WinDTT",
 		Message:       msg,
-		Buttons:       []string{"В трей", "Закрыть", "Отмена"},
+		Buttons:       buttons,
 		DefaultButton: "Закрыть",
 		CancelButton:  "Отмена",
 	})
@@ -495,7 +502,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	switch btn {
 	case "В трей", "Tray":
 		// Сворачиваем в трей, сервисы продолжают работать.
-		a.hideWindowToTray()
+		if trayAvailable() {
+			a.hideWindowToTray()
+		}
 		return true
 	case "Отмена", "Cancel", "No", "":
 		return true
@@ -511,6 +520,10 @@ func (a *App) hideWindowToTray() {
 	a.windowVisible.Store(false)
 	if a.ctx != nil {
 		runtime.WindowHide(a.ctx)
+	}
+	if !trayAvailable() {
+		a.showWindowFromTray()
+		return
 	}
 	a.emitWindowVisible(false)
 	trayUpdateStatus(a)
@@ -708,14 +721,29 @@ func (a *App) shutdown(ctx context.Context) {
 
 // ── Config API ────────────────────────────────────────────────────────────────
 
-// configFilePath возвращает путь к конфигу рядом с исполняемым файлом. Общий для
-// startup и для чтения настроек до создания окна (main.go читает GPU-флаг).
-func configFilePath() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "windtt_config.json"
+func appDataDir() (string, error) {
+	if goruntime.GOOS == "linux" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "windtt"), nil
 	}
-	return filepath.Join(filepath.Dir(exe), "windtt_config.json")
+	exe, err := os.Executable()
+	return filepath.Dir(exe), err
+}
+
+func nativeDialogMessage(message string) string {
+	if goruntime.GOOS == "linux" {
+		// Wails v2.16 passes this text as GTK's printf-style format argument.
+		return strings.ReplaceAll(message, "%", "%%")
+	}
+	return message
+}
+
+func configFilePath() string {
+	dir, _ := appDataDir()
+	return filepath.Join(dir, "windtt_config.json")
 }
 
 // gpuDisabledFromConfig читает флаг отключения GPU-ускорения из конфига ДО
@@ -1506,7 +1534,7 @@ func (a *App) startTunnelLocked(
 		return errTunnelAlreadyRunning
 	}
 	if _, err := os.Stat(a.clientExe); err != nil {
-		return "wdtt-client.exe не найден"
+		return clientFilename() + " не найден"
 	}
 	if hashes := vkHashList(vk); len(hashes) > 0 {
 		vk = strings.Join(hashes, ",")
@@ -1837,7 +1865,7 @@ func (a *App) readStreamWithLog(r io.Reader, startTs time.Time, gen uint64, logf
 			}
 			runtime.EventsEmit(a.ctx, "tunnel:captcha", "webview")
 			baseDir := a.baseDir
-			go openCaptchaWebView(redirectURI, baseDir, func(result string) {
+			go openCaptchaWebView(redirectURI, baseDir, a.sysProxyOn.Load(), func(result string) {
 				// Флаг капчи принадлежит поколению: позднее закрытие окна не
 				// должно разблокировать капчу нового процесса.
 				a.withTunnelGen(gen, func() { a.captchaOpen.Store(false) })

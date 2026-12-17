@@ -3,6 +3,10 @@
 # Cap 50 active lines; maintain.md moves superseded/expired ones to the Archive section.
 # Format: `D<n> <YYYY-MM-DD> [scope] decision — why. (Supersedes D<m>.)`
 
+- D38 2026-12-17 [linux] Use Wails with GTK 3/WebKitGTK 4.1 and Ayatana AppIndicator, available on Ubuntu 24.04 and 26.04, and package the native engine in the GUI for amd64/arm64.
+- D37 2026-12-17 [linux] Use per-user XDG configuration and an instance lock so a packaged binary under /usr can save settings and two same-directory processes cannot replace the same proxy backup.
+- D36 2026-12-17 [linux] Use GNOME GSettings for desktop proxying with shared backup/restore; keep local SOCKS5/HTTP available across desktop environments.
+
 - D35 2026-12-14 [logs] exported IP aliases are keyed by host, not role: one address → one
   placeholder across the file regardless of port/role, and a final catch-all redacts every
   remaining public IPv4/IPv6 (loopback/private/link-local kept). At the export boundary 0x1A maps

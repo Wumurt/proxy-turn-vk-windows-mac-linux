@@ -1,8 +1,8 @@
-//go:build !windows && !darwin
+//go:build !windows && !darwin && (!linux || !cgo)
 
 package main
 
-// На платформах без системного трея (Linux и пр.) все функции — no-op.
+// На платформах без реализации системного трея все функции — no-op.
 // Интерфейс сохранён, чтобы app.go собирался на любой ОС.
 
 func trayInit(a *App)         {}

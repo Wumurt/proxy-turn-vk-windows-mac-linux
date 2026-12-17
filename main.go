@@ -2,16 +2,22 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
 //go:embed frontend
 var assets embed.FS
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 // wdtt-client.exe вшивается при сборке через go:embed.
 // В репо лежит 64-байтная MZ-заглушка; CI перезаписывает её
@@ -34,14 +40,22 @@ var serverBinaryData []byte
 var deployScriptData []byte
 
 func main() {
-	// Распаковываем wdtt-client.exe во временный файл
-	tmpExe, err := extractClientExe(clientExeData)
-	if err != nil {
-		tmpExe = ""
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+}
 
-	if tmpExe != "" {
-		defer os.Remove(tmpExe)
+func run() error {
+	unlock, err := lockAppInstance()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	tmpExe, err := extractClientExe(clientExeData)
+	if err == nil {
+		defer os.RemoveAll(filepath.Dir(tmpExe))
 	}
 
 	app := NewAppWithExe(tmpExe)
@@ -56,7 +70,7 @@ func main() {
 		gpuDisabled = os.Getenv("WDTT_DISABLE_GPU") == "1"
 	}
 
-	wailsErr := wails.Run(&options.App{
+	return wails.Run(&options.App{
 		Title:     "WinDTT  v" + AppVersion,
 		Width:     1050,
 		Height:    720,
@@ -72,6 +86,11 @@ func main() {
 		Bind: []interface{}{
 			app,
 		},
+		Linux: &linux.Options{
+			Icon:             appIcon,
+			ProgramName:      "windtt",
+			WebviewGpuPolicy: linux.WebviewGpuPolicyNever,
+		},
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,
@@ -80,8 +99,4 @@ func main() {
 			Theme:                windows.SystemDefault,
 		},
 	})
-
-	if wailsErr != nil {
-		panic(wailsErr)
-	}
 }

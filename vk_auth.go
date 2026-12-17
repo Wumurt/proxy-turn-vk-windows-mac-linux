@@ -142,7 +142,7 @@ func (a *App) ensureVkToken(ctx context.Context) (string, error) {
 	st.loginCh = ch
 	st.mu.Unlock()
 
-	token, err := openVkLoginWebView(st.baseDir)
+	token, err := openVkLoginWebView(st.baseDir, a.sysProxyOn.Load())
 
 	st.mu.Lock()
 	if err == nil && strings.TrimSpace(token) != "" {

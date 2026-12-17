@@ -10,20 +10,21 @@
   - raw.go — desktop RAW bridge: gvisor netstack ⇄ engine local UDP (no TUN/admin)
   - peeraddr.go — VPS address parsing/normalisation for connect + deploy (peerHost, normalizePeerAddr, deployHostPort)
   - vk_auth.go — VK web-login token, API join, TURN creds cache/injection
-  - vk_login_webview_{windows,darwin,other}.go — native VK login windows + token JS
+  - vk_login_webview_{windows,darwin,other}.go, webview_linux.{go,c} — native VK login and GTK bridge
   - ruleset_manager.go — rule-based routing (domain/cidr/ip + geosite/geoip dat files)
   - ruleset_text.go — routing rules ⇄ editable text (format/parse behind the Routing tab's text mode)
-  - system_proxy.go — Windows system proxy wrapper over WinINET (macOS: checkbox hidden)
-  - syscall_windows.go / syscall_unix.go / syscall_darwin.go — WinINET & cross-compile stubs
-  - captcha_interceptor.go + captcha_webview_{windows,darwin,other}.go — manual VK captcha window
-  - tray_{common,windows,darwin,stub,icon}.go — system tray (platform variants + stub)
+  - system_proxy.go — system proxy lifecycle and crash recovery
+  - syscall_{windows,darwin,linux,unix}.go — WinINET, networksetup, GNOME GSettings and fallbacks
+  - captcha_interceptor.go + captcha_webview_{windows,darwin,other}.go + webview_linux.{go,c} — manual VK captcha window
+  - tray_{common,windows,darwin,linux,stub,icon}.go + tray_linux.c — system tray
+  - instance_{linux,other}.go — Linux user-data directory and single-instance lock
   - app_test.go, tunnel_gen_test.go, stop_test.go, parse_test.go, teams_test.go, ruleset_manager_test.go, ruleset_text_test.go, log_sanitize_test.go, log_stream_test.go — unit tests
   - testdata/log_export_037_synthetic.txt, testdata/log_export_038_synthetic.txt — synthetic log fixtures (no real user data) for the export sanitizer
 frontend/ — vanilla HTML/CSS/JS UI (no framework, no bundler); entry: index.html
 go_client/ — tunnel engine, AUTO-SYNCED from upstream — DO NOT EDIT; entry: main.go
 server_src/ — Linux server (wdtt-server), AUTO-SYNCED — DO NOT EDIT; entry: main.go; Linux-only
 assets/ — embedded runtime assets: deploy.sh (synced), server/wdtt-server (build artifact stub in repo)
-build/ — Wails build scaffolding (windows/, appicon.png) + build/bin output
+build/ — Wails scaffolding, Linux launcher + build/bin output; Linux build: build-linux.sh
 tools/icon — icon generator (module, no tests)
-.github/workflows/ — build.yml (Windows+macOS, version-gated) · sync.yml (upstream auto-sync → PR)
+.github/workflows/ — build.yml (Windows/macOS) · build-linux.yml (Linux) · sync.yml (upstream auto-sync → PR)
 .agent/ — agent harness: state, workflows, designs, journal (human manual: .agent/README.md)

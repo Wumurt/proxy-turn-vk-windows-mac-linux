@@ -19,23 +19,6 @@ import (
 // пользователем укладывается в этот интервал с большим запасом.
 const captchaWebViewTimeout = 10 * time.Minute
 
-// captchaBridgeShimJS — мост JS -> Go для WKWebView. В отличие от WebView2
-// (см. captcha_webview_windows.go), где webview2.Bind("name", fn) сам создаёт
-// вызываемый нативный window.name(...), у WKWebView такого нет: единственный
-// канал — window.webkit.messageHandlers.<name>.postMessage(value), который
-// долетает до WKScriptMessageHandler в Go. Поэтому здесь сначала внедряется
-// этот тонкий шим, переопределяющий window.wdttCaptchaSuccess/Error как обёртки
-// над postMessage — а дальше общий captchaInterceptorJS (captcha_interceptor.go)
-// работает не зная о разнице.
-const captchaBridgeShimJS = `
-window.wdttCaptchaSuccess = function(token) {
-    window.webkit.messageHandlers.wdttCaptchaSuccess.postMessage(String(token));
-};
-window.wdttCaptchaError = function(err) {
-    window.webkit.messageHandlers.wdttCaptchaError.postMessage(String(err));
-};
-`
-
 // openCaptchaWebView — macOS-аналог captcha_webview_windows.go, через
 // progrium/darwinkit (чистый Go биндинг AppKit/WebKit) вместо go-webview2
 // (тот жёстко завязан на WebView2/COM, только Windows).
@@ -55,7 +38,7 @@ window.wdttCaptchaError = function(err) {
 // dispatch.MainQueue().DispatchAsync, а вызывающая горутина блокируется на
 // канале до результата — то же поведение снаружи (см. doc-комментарий в
 // captcha_webview_windows.go), другая реализация внутри.
-func openCaptchaWebView(redirectURI string, baseDir string, onResult func(result string)) {
+func openCaptchaWebView(redirectURI string, baseDir string, _ bool, onResult func(result string)) {
 	// baseDir на macOS не используется: WebView2 требует явный DataPath для
 	// профиля (Windows), у WKWebView дефолтный WKWebsiteDataStore не требует
 	// внешнего пути — если понадобится изоляция профиля, сюда добавляется
