@@ -1,11 +1,10 @@
 # State — the single source of "now". Rewritten IN FULL at every session END. Cap: 40 lines.
 <!-- History belongs in journal/. Contradicts git log/journal? Trust git, note the crash there. -->
 
-Session: 37
+Session: 48
 Focus: WinDTT — Wails GUI client for a WireGuard/RAW-over-VK-TURN tunnel on Windows, macOS and Linux
-Active: none. S37 captured three WinDTT interface screenshots on Ubuntu 26.04 and added them
-        to the README. The routing example uses documentation-only domains and addresses.
-Next: (1) Linux native GNOME tray and live VK/VPS smoke; (2) run Linux ARM64 CI;
+Active: S48 preparing the v0.3.16 publication for Wumurt/proxy-turn-vk-windows-mac-linux.
+Next: (1) Run the shared workflow on GitHub and verify the first tagged release; (2) Verify live VPN launcher authorization and startup timing;
       (3) continue issue #13 live VPS and fresh-export smoke; (4) macOS run-check;
       (5) maintenance due: archive stale DECISIONS.
 Blocked: live VK/VPS, ARM64, interactive GNOME shell and macOS unavailable on this host
@@ -16,7 +15,7 @@ Blocked: live VK/VPS, ARM64, interactive GNOME shell and macOS unavailable on th
   Account/anonymous only when `vk_teams=false`; Teams `-n` clamped 9..54 step 9 (9 = one call).
 - `unified` obfs is opt-in (audio stays default) and needs a v1.5.1+ VPS for video; older servers
   negotiate audio-only. RAW MTU is 1280 (upstream v1.5.1).
-- go_client/server_src are v1.5.1; `.agent/local/go-client-local/` re-applies `-mode raw`, RAWCONF +
+- go_client/server_src are v1.5.1; `patches/go-client/` re-applies `-mode raw`, RAWCONF +
   bound localPort, Windows listen/tun_fd fallbacks. Upstream does not compile on Windows — never
   drop the layer.
 - RAW is NOT TUN on desktop: `raw.go` pumps raw IP over UDP to go_client `-mode raw`; VPS needs
@@ -27,11 +26,9 @@ Blocked: live VK/VPS, ARM64, interactive GNOME shell and macOS unavailable on th
   wake); async tails need withTunnelGen.
 
 ## Recently shipped (≤3 one-liners; anything older lives in the journal)
-- S37: README gallery for connection, proxy and routing screens on Ubuntu 26.04.
-- S36: Ubuntu 26.04 Linux/amd64 .deb and .tar.gz, GNOME proxy, VK WebKitGTK dialogs, XDG storage,
-  tray support and GitHub Actions for Linux amd64/arm64.
-- S35: v0.3.8.2 — `handleCritical` passes `gen`; `tunnelStopGeneration` checks generation and sets
-  the stop gate under one `tunnelMu` section so stale goroutines cannot stop a new connection.
+- S47: added GPL-3.0, runtime ignores, contributor instructions and version-tag releases backed by platform checks.
+- S45: 0.3.16 packages the separate system VPN launcher and authorizes the helper at Connect.
+- S44: 0.3.15 prefers active TURN paths at startup and cuts silent DTLS attempts short when another path works.
 
 ## Recently audited (cleared — stop re-litigating)
 - S31: hostile review of the routing-text diff; 2 real issues fixed (stale textarea after config

@@ -28,9 +28,10 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
+	"wdtt/internal/systemvpn"
 )
 
-const AppVersion = "0.3.8.2"
+const AppVersion = "0.3.16"
 
 const (
 	defaultRawPort        = "56003"
@@ -218,6 +219,7 @@ type App struct {
 	tunnelProc    *exec.Cmd
 	tunnelStdin   io.WriteCloser
 	tunnelRunning bool
+	systemVPN     *systemVPN
 	tunnelPaused  bool
 	totalWorkers  int
 	lastTrafficMB float64
@@ -1311,6 +1313,12 @@ func (a *App) classifyLine(line string) (label, level string) {
 	case strings.Contains(ll, "error") || strings.Contains(ll, "ошибка") ||
 		strings.Contains(ll, "failed") || strings.Contains(ll, "failure"):
 		return "", "error"
+	case strings.Contains(ll, "i/o timeout") || strings.Contains(ll, "не вышло"):
+		return "", "warn"
+	case strings.Contains(ll, "[ready]"):
+		return "Транспорт TURN готов", "success"
+	case strings.Contains(ll, "слушаю") || strings.Contains(ll, "listening on"):
+		return "Локальный порт", "info"
 	case strings.Contains(ll, "handshake") || strings.Contains(ll, "рукопожати") ||
 		strings.Contains(ll, "dtls"):
 		return "Handshake", "info"
@@ -1323,11 +1331,6 @@ func (a *App) classifyLine(line string) (label, level string) {
 	case strings.Contains(ll, "сессия") || strings.Contains(ll, "session") ||
 		strings.Contains(ll, "udp") || strings.Contains(ll, "tcp"):
 		return "Подключение", "info"
-	case strings.Contains(line, "═══") || strings.Contains(ll, "слушаю") ||
-		strings.Contains(ll, "listen"):
-		return "Туннель активен", "success"
-	case strings.Contains(ll, "готов к работе") || strings.Contains(ll, "ready"):
-		return "Туннель активен", "success"
 	case strings.Contains(ll, "пауза") || strings.Contains(ll, "pause"):
 		return "Пауза", "warn"
 	case strings.Contains(ll, "возобновл") || strings.Contains(ll, "resum"):
@@ -1482,6 +1485,19 @@ func (a *App) TunnelStart(
 	rawPort = normalizeRawPort(rawPort)
 	vkAuth = normalizeVKAuth(vkAuth)
 	accountPerHash = normalizeAccountPerHash(accountPerHash)
+	if a.systemVPN != nil && (connMode != "vpn" || vkAuth != "teams") {
+		return "Для системного VPN выберите режим WireGuard и вход VK Teams"
+	}
+	var split *systemvpn.SplitConfig
+	if a.SystemVPNSplit() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		var err error
+		split, err = resolveSplitRules(ctx, a.getCfg(), lookupSplitIPv4)
+		cancel()
+		if err != nil {
+			return err.Error()
+		}
+	}
 
 	// Account mode: fetch TURN credentials for all links up front. This avoids
 	// the engine's per-link VK_AUTH_REQUIRED race when several links start at
@@ -1501,6 +1517,12 @@ func (a *App) TunnelStart(
 
 	a.tunnelMu.Lock()
 	defer a.tunnelMu.Unlock()
+	if a.closeAllowed.Load() {
+		return "WinDTT завершает работу"
+	}
+	if split != nil {
+		a.systemVPN.updateSplit(split)
+	}
 
 	// Ручной старт — единственный путь, снимающий запрет авторестарта. Если
 	// попытка не удалась, гейт возвращается к прежнему значению: неудачный
@@ -1557,6 +1579,14 @@ func (a *App) startTunnelLocked(
 	rawPort = normalizeRawPort(rawPort)
 	vkAuth = normalizeVKAuth(vkAuth)
 	accountPerHash = normalizeAccountPerHash(accountPerHash)
+	if a.systemVPN != nil {
+		_, port, err := net.SplitHostPort(strings.TrimSpace(listen))
+		number, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil || number == 0 {
+			return "Для системного VPN укажите адрес Listen с действительным портом"
+		}
+		listen = net.JoinHostPort("127.0.0.1", strconv.FormatUint(number, 10))
+	}
 
 	peerAddr := srv
 	if connMode == "raw" {
@@ -1579,6 +1609,7 @@ func (a *App) startTunnelLocked(
 
 	args := buildClientArgs(peerAddr, vk, sec, listen, deviceID, captchaMode, obfsMode,
 		connMode, vkAuth, accountPerHash, vkCredsFile, a.teamsCachePath(), totalN)
+	args = append(args, clientDNSArgs()...)
 
 	cmd := exec.Command(a.clientExe, args...)
 	cmd.Dir = filepath.Dir(a.clientExe) // wg-turn.conf создаётся в этой папке
@@ -1597,9 +1628,40 @@ func (a *App) startTunnelLocked(
 		return err.Error()
 	}
 
+	newGuard := false
+	if a.systemVPN != nil {
+		newGuard, err = a.systemVPN.protect(a.tunnelGen + 1)
+		if err != nil {
+			stdin.Close()
+			stderr.Close()
+			stdout.Close()
+			if vkAuth == "account" {
+				a.removeVkCredsFile()
+			}
+			if a.ctx != nil {
+				status := "off"
+				if a.systemVPN.needsCleanup() {
+					status = "error"
+				}
+				runtime.EventsEmit(a.ctx, "systemvpn:status", status)
+			}
+			return err.Error()
+		}
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "systemvpn:status", "waiting")
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		if vkAuth == "account" {
 			a.removeVkCredsFile()
+		}
+		if newGuard {
+			if stopErr := a.systemVPN.stop(); stopErr != nil {
+				return errors.Join(err, stopErr).Error()
+			}
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "systemvpn:status", "off")
+			}
 		}
 		return err.Error()
 	}
@@ -1615,7 +1677,9 @@ func (a *App) startTunnelLocked(
 	a.tunnelRunning = true
 	a.tunnelPaused = false
 	a.pingCtx, a.pingCancel = context.WithCancel(context.Background())
-	go a.pingLoop(a.pingCtx, gen)
+	if a.systemVPN == nil {
+		go a.pingLoop(a.pingCtx, gen)
+	}
 	// Сохраняем параметры для автоперезапуска
 	a.lastTunnelParams = &tunnelParams{vk, srv, sec, n, listen, captchaMode, deviceID, obfsMode,
 		connMode, rawPort, vkAuth, accountPerHash, vkCredsFile}
@@ -1930,6 +1994,10 @@ func (a *App) readStreamWithLog(r io.Reader, startTs time.Time, gen uint64, logf
 					// проверяет StartWGTunnel под wgTun.mu — конфиг старого
 					// процесса не заменит устройство нового.
 					go func() {
+						if a.systemVPN != nil {
+							a.configureSystemVPN(conf, dns, gen)
+							return
+						}
 						err := StartWGTunnel(conf, dns, gen)
 						if errors.Is(err, errWGTunnelStale) {
 							return
@@ -1937,7 +2005,7 @@ func (a *App) readStreamWithLog(r io.Reader, startTs time.Time, gen uint64, logf
 						if err != nil {
 							logf("   [WG] Ошибка netstack: "+err.Error(), "warn")
 						} else {
-							logf("   [WG] Userspace туннель активен — прокси работает через туннель.", "success")
+							logf(fmt.Sprintf("   [WG] WireGuard для прокси настроен за %.1fs.", time.Since(startTs).Seconds()), "success")
 						}
 					}()
 				}
@@ -1948,17 +2016,6 @@ func (a *App) readStreamWithLog(r io.Reader, startTs time.Time, gen uint64, logf
 		if label != "" && label != lastStage {
 			logf("◆  "+label, level)
 			lastStage = label
-		}
-
-		// Финальный статус
-		if level == "success" && strings.Contains(line, "═══") {
-			total := time.Since(startTs).Seconds()
-			if !a.tunnelGenCurrent(gen) {
-				continue
-			}
-			logf("   "+line, "success")
-			logf(fmt.Sprintf("   ✔  Подключено за %.1fs", total), "success")
-			continue
 		}
 
 		logf("   "+line, level)
@@ -2044,6 +2101,9 @@ func (a *App) withTunnelGen(gen uint64, fn func()) bool {
 // и сбрасывает его состояние. Требует tunnelMu. Возвращает ресурсы, которые
 // нельзя останавливать под замком.
 func (a *App) invalidateTunnelLocked() (context.CancelFunc, chan struct{}) {
+	if a.systemVPN != nil {
+		a.systemVPN.invalidate()
+	}
 	a.tunnelGen++
 	a.tunnelRunning = false
 	a.tunnelPaused = false
@@ -2186,6 +2246,9 @@ func (a *App) finalizeTunnel(proc *exec.Cmd, startTs time.Time, gen uint64, done
 		runtime.EventsEmit(a.ctx, "tunnel:status", map[string]interface{}{
 			"running": false, "paused": false,
 		})
+		if a.systemVPN != nil {
+			runtime.EventsEmit(a.ctx, "systemvpn:status", "waiting")
+		}
 		runtime.EventsEmit(a.ctx, "tunnel:workers", WorkerStats{Active: 0, Total: totalWorkers})
 	}
 	trayUpdateStatus(a)
@@ -2633,7 +2696,14 @@ func doneClosed(done <-chan struct{}) bool {
 // фоновое восстановление заблокировано гейтом stopRequested до следующего
 // ручного запуска.
 func (a *App) TunnelStop() string {
-	if err := a.tunnelStop(); err != nil {
+	err := a.tunnelStop()
+	if err == nil {
+		err = a.stopSystemVPN()
+		if err == nil && a.systemVPN != nil && a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "systemvpn:status", "off")
+		}
+	}
+	if err != nil {
 		a.log("⚠ Не удалось остановить туннель: "+err.Error(), "error")
 		return err.Error()
 	}
@@ -2752,6 +2822,9 @@ type SocksStatsResult struct {
 }
 
 func (a *App) ProxyStart(host, socks5Port, httpPort, user, pwd string, useAuth bool) string {
+	if a.systemVPN != nil {
+		return "В режиме системного VPN приложения используют маршруты Linux"
+	}
 	// Применяем текущие правила маршрутизации к прокси.
 	a.applyRouting()
 	if err := a.proxy.Start(host, socks5Port, httpPort, useAuth, user, pwd); err != nil {

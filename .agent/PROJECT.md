@@ -14,11 +14,12 @@ or WebKitGTK (Linux) windows; VK account TURN credentials are fetched through th
 `go_client/` and `server_src/` are two separate Go modules auto-synced from the upstream Android repo.
 
 ## Constraints & non-goals (hard requirements; things deliberately unsupported)
-- NO proxy/feature requires admin rights - deliberate architecture; do not break in proxy.go/system_proxy.go.
-  Desktop RAW also uses userspace netstack + local UDP, never a TUN driver.
+- Local/system proxy modes use no administrative rights. Linux system VPN is opt-in and uses a
+  root-owned companion to configure the kernel WireGuard interface, routes, DNS, and firewall.
+  Desktop RAW uses userspace netstack + local UDP.
 - System proxy settings must auto-restore on app close/crash (WinINET HKCU) — defer/recover is load-bearing.
-- `go_client/` and `server_src/` are auto-synced: NEVER edit locally; bugs there are upstream fixes
-  (SpaceNeuroX/proxy-turn-vk-android), not local patches.
+- `go_client/` and `server_src/` are auto-synced from SpaceNeuroX/proxy-turn-vk-android.
+  Desktop engine changes are replayed from `patches/go-client/` after sync.
 - Frontend stays vanilla JS/HTML/CSS — no bundlers/frameworks without an explicit request.
 - Educational project; no production guarantees. License GPL-3.0 — check compat before adding deps.
 - macOS system proxy IS supported (syscall_darwin.go, networksetup web/secure proxy for all services);
@@ -45,16 +46,22 @@ or WebKitGTK (Linux) windows; VK account TURN credentials are fetched through th
 
 ## Landmines (cross-cutting gotchas, ≤15; area-specific ones belong in .agent/areas/)
 <!-- format: symptom → actual cause → what to do instead -->
+- Linux system VPN can time out on its first external TCP request with loose `rp_filter` if
+  the pending IPv4 table returns unreachable. Keep a valid unicast route to the unconfigured
+  WireGuard device so the kernel accepts marked underlay replies and ordinary traffic stays guarded.
 - go:embed requires wdtt-client.exe & assets/server/wdtt-server to exist → they're byte-stub
   (MZ/ELF magic) placeholders in the repo; build.ps1/CI overwrite with real binaries before wails build.
 - server_src `go build ./...` fails on Windows host (`ipc.UAPIOpen` undefined) → it's Linux-only;
   always cross-compile with GOOS=linux GOARCH=amd64 CGO_ENABLED=0.
-- Dependency downloads are slow on this box (default proxy) → build.ps1 sets GOPROXY=goproxy.io,direct;
-  use the same for engine modules to make builds finish.
-- `AppVersion` is read by both build.ps1 and build.yml (git diff on app.go) → bumping version is how
-  you trigger a CI build; a commit that touches app.go without a bump won't build.
-- Deploy flow depends on the embedded wdtt-server binary & deploy.sh being fresh → they are refreshed
-  by sync.yml only when upstream files change; stale engine = stale embedded server.
+- Builds use the environment's Go proxy and the committed module sums.
+- CI validates `AppVersion` against `wails.json` on every build. Release tags match that number.
+- Build scripts compile the embedded server from the checked-out `server_src/`; upstream sync
+  refreshes that source and `assets/deploy.sh` together.
+- Keep the config request inside the established TURN session. Reserving it before DTLS can leave
+  working workers sending AUTH while the system VPN waits indefinitely for WireGuard config (S42).
+- Keep the TURN index separate from the worker ID. Retrying DTLS with a fixed index can pin a worker
+  to a failed relay even though another address in the same credentials works (S43).
+  Prefer active paths for new workers and shorten silent handshakes only while a sibling path is active (S44).
 - `.agent/`, `CLAUDE.md`, `AGENTS.md` are git-tracked (verified `git ls-files`) → agent state
   persists through git; crash-recovery across clones works (journal + STATE are committed).
 - Rules dat-files are cached on disk (v2ray protobuf format, parsed without deps) → cache staleness

@@ -1,56 +1,49 @@
-$ErrorActionPreference = "Stop"
-$env:GOPROXY = "https://goproxy.io,direct"
+$ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
-$ver = (Select-String -Path "$root\app.go" -Pattern 'AppVersion\s*=\s*"([^"]+)"').Matches.Groups[1].Value
-Write-Host "=== WinDTT v$ver build ===" -ForegroundColor Cyan
+Push-Location $root
+try {
+    $match = Select-String -Path app.go -Pattern '^const AppVersion = "([0-9.]+)"$'
+    if (-not $match) { throw 'AppVersion is missing from app.go.' }
+    $version = $match.Matches[0].Groups[1].Value
 
-# Embed stubs (go:embed requires files to exist for go mod tidy)
-if (-not (Test-Path "$root\wdtt-client.exe")) {
-    [byte[]]$mz = @(0x4D,0x5A) + (New-Object byte[] 62)
-    [IO.File]::WriteAllBytes("$root\wdtt-client.exe", $mz)
+    $gitExecPath = & git --exec-path
+    if ($LASTEXITCODE -ne 0) { throw 'Git for Windows is required.' }
+    $gitBash = Join-Path $gitExecPath '../../../bin/bash.exe'
+    if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) {
+        throw 'Git Bash was not found in the Git for Windows installation on PATH.'
+    }
+
+    & $gitBash patches/go-client/apply.sh
+    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the desktop engine patch.' }
+
+    $previousGoOS = $env:GOOS
+    $previousGoArch = $env:GOARCH
+    $previousCGO = $env:CGO_ENABLED
+    try {
+        $env:GOOS = 'windows'
+        $env:GOARCH = 'amd64'
+        $env:CGO_ENABLED = '0'
+        Write-Host "[1/3] Building the Windows client"
+        go -C go_client build -mod=readonly -trimpath -ldflags '-s -w' -o ../wdtt-client.exe .
+        if ($LASTEXITCODE -ne 0) { throw 'The Windows client build failed.' }
+
+        Write-Host "[2/3] Building the Linux VPS server"
+        New-Item -ItemType Directory -Force -Path assets/server | Out-Null
+        $env:GOOS = 'linux'
+        go -C server_src build -mod=readonly -trimpath -ldflags '-s -w' -o ../assets/server/wdtt-server .
+        if ($LASTEXITCODE -ne 0) { throw 'The VPS server build failed.' }
+    } finally {
+        $env:GOOS = $previousGoOS
+        $env:GOARCH = $previousGoArch
+        $env:CGO_ENABLED = $previousCGO
+    }
+
+    Write-Host "[3/3] Building WinDTT $version"
+    $output = "WinDTT-v$version.exe"
+    wails build -m -nosyncgomod -platform windows/amd64 -ldflags '-s -w' -o $output
+    if ($LASTEXITCODE -ne 0) { throw 'The Wails build failed.' }
+    Write-Host "Built build/bin/$output"
+} finally {
+    Pop-Location
 }
-if (-not (Test-Path "$root\assets\server\wdtt-server")) {
-    New-Item -ItemType Directory -Force -Path "$root\assets\server" | Out-Null
-    [byte[]]$elf = @(0x7F,0x45,0x4C,0x46) + (New-Object byte[] 60)
-    [IO.File]::WriteAllBytes("$root\assets\server\wdtt-server", $elf)
-}
-
-# 1. go_client
-Write-Host "[1/3] go_client..." -ForegroundColor Yellow
-# Восстанавливаем локальный слой поверх движка (Windows-build-фиксы;
-# идемпотентно, жёстко падает при дрейфе). Патч:
-# .agent/local/go-client-local/.
-$applySh = "$root\.agent\local\go-client-local\apply.sh"
-& "C:\Program Files\Git\bin\bash.exe" $applySh
-if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: local go_client layer apply" -ForegroundColor Red; exit 1 }
-Set-Location "$root\go_client"
-go mod tidy
-Remove-Item -Force -ErrorAction SilentlyContinue "$root\wdtt-client.exe"
-go build -ldflags="-s -w" -o "$root\wdtt-client.exe" .
-if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: go_client" -ForegroundColor Red; exit 1 }
-Write-Host "  OK" -ForegroundColor Green
-
-# 2. wdtt-server
-Write-Host "[2/3] wdtt-server..." -ForegroundColor Yellow
-Set-Location "$root\server_src"
-$env:GOOS = "linux"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-go mod tidy
-Remove-Item -Force -ErrorAction SilentlyContinue "$root\assets\server\wdtt-server"
-go build -ldflags="-s -w" -o "$root\assets\server\wdtt-server" .
-$env:GOOS = ""; $env:GOARCH = ""; $env:CGO_ENABLED = ""
-if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: wdtt-server" -ForegroundColor Red; exit 1 }
-Write-Host "  OK" -ForegroundColor Green
-
-# 3. wails
-Write-Host "[3/3] wails build..." -ForegroundColor Yellow
-Set-Location $root
-go mod tidy
-wails build -ldflags "-s -w"
-if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: wails build" -ForegroundColor Red; exit 1 }
-
-$src = "$root\build\bin\WinDTT.exe"
-$dst = "$root\build\bin\WinDTT-v$ver.exe"
-if (Test-Path $dst) { Remove-Item $dst -Force }
-Rename-Item $src $dst -Force
-Write-Host "=== Done: $dst ===" -ForegroundColor Green

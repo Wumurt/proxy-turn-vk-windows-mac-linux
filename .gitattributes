@@ -2,6 +2,7 @@
 # LF contexts, so force LF on every OS — Windows CI checkouts must not turn them CRLF.
 go_client/** text eol=lf
 server_src/** text eol=lf
-.agent/local/** text eol=lf
+patches/** text eol=lf
+LICENSE text eol=lf
 build-linux.sh text eol=lf
 build/linux/** text eol=lf

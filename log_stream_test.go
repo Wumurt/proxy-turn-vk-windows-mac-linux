@@ -29,6 +29,21 @@ func messages(entries []LogEntry) string {
 
 const syntheticPrivateKey = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 
+func TestStartupLogDoesNotReportAnActiveTunnel(t *testing.T) {
+	stream := "[КЛИЕНТ] ══════\n" +
+		"[КЛИЕНТ] Слушаю 127.0.0.1:9000, сервер 192.0.2.1:56000\n" +
+		"[VK Teams] Не вышло: dial tcp 198.51.100.1:443: i/o timeout\n"
+	for _, entry := range captureStreamLog(t, stream) {
+		if entry.Lv == "success" || strings.Contains(entry.Msg, "Подключено за") || strings.Contains(entry.Msg, "Туннель активен") {
+			t.Fatalf("premature success: %+v", entry)
+		}
+	}
+	got := messages(captureStreamLog(t, "[ВОРКЕР #1] [READY] Поток работает: TURN\n"))
+	if !strings.Contains(got, "Транспорт TURN готов") {
+		t.Fatalf("ready worker status missing: %q", got)
+	}
+}
+
 // Поток без блока конфига: обычные строки логируются, статусов о конфиге нет.
 func TestReadStreamWithoutWgBox(t *testing.T) {
 	got := messages(captureStreamLog(t, "[INFO] обычная строка\n"))

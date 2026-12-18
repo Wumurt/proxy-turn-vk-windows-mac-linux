@@ -1,336 +1,245 @@
-name: Build WinDTT (Wails)
+name: Build and release WinDTT
 
 on:
+  pull_request:
   push:
     branches: [main]
+    tags: ['v[0-9]*']
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
-  check-version:
+  version:
     runs-on: ubuntu-latest
     outputs:
-      changed: ${{ steps.cmp.outputs.changed }}
-      version: ${{ steps.cmp.outputs.version }}
+      number: ${{ steps.version.outputs.number }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          fetch-depth: 2
-
-      - name: Compare versions
-        id: cmp
-        shell: bash
+          persist-credentials: false
+      - name: Validate version
+        id: version
         run: |
-          get_ver() {
-            git show "$1:app.go" 2>/dev/null \
-              | grep -oP 'AppVersion\s*=\s*"\K[^"]+' || echo ""
-          }
-          NEW=$(get_ver HEAD)
-          OLD=$(get_ver HEAD~1)
-          echo "version=$NEW" >> $GITHUB_OUTPUT
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-            echo "Manual run — forcing build (version: $NEW)"
-          elif [ "$NEW" != "$OLD" ] && [ -n "$NEW" ]; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-            echo "Version changed: $OLD → $NEW"
-          else
-            echo "changed=false" >> $GITHUB_OUTPUT
-            echo "Version unchanged ($NEW), skipping build"
-          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
 
-  build:
-    needs: check-version
-    if: needs.check-version.outputs.changed == 'true'
+          match = re.search(r'^const AppVersion = "([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"$',
+                            Path("app.go").read_text(encoding="utf-8"), re.MULTILINE)
+          if match is None:
+              raise SystemExit("app.go must declare a numeric AppVersion")
+          version = match[1]
+          wails_version = json.loads(Path("wails.json").read_text(encoding="utf-8"))["info"]["productVersion"]
+          if wails_version != version:
+              raise SystemExit(f"wails.json version {wails_version} does not match AppVersion {version}")
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{version}":
+              raise SystemExit(f"Release tag must be v{version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"number={version}", file=output)
+          PY
+
+  windows:
+    name: Windows amd64
+    needs: version
     runs-on: windows-2025
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          go-version: "1.26"
-          cache: false  # управляем кэшем вручную — разбиваем на части
-
-      # Кэш модулей основного проекта (лёгкий — wails + crypto/ssh)
-      - name: Cache Go modules (main)
-        uses: actions/cache@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          path: |
-            ~/go/pkg/mod/github.com/wailsapp
-            ~/go/pkg/mod/golang.org/x/crypto
-            ~/go/pkg/mod/golang.org/x/sys
-            ~/go/pkg/mod/cache/download/github.com/wailsapp
-            ~/go/pkg/mod/cache/download/golang.org/x/crypto
-            ~/go/pkg/mod/cache/download/golang.org/x/sys
-          key: go-mod-main-${{ hashFiles('go.mod') }}
-          restore-keys: go-mod-main-
-
-      # Кэш модулей go_client (средний — pion, wireguard клиентская часть)
-      - name: Cache Go modules (go_client)
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/go/pkg/mod/github.com/pion
-            ~/go/pkg/mod/github.com/bogdanfinn
-            ~/go/pkg/mod/github.com/cbeuw
-            ~/go/pkg/mod/cache/download/github.com/pion
-            ~/go/pkg/mod/cache/download/github.com/bogdanfinn
-          key: go-mod-client-${{ hashFiles('go_client/go.mod') }}
-          restore-keys: go-mod-client-
-
-      # Кэш модулей server_src (тяжёлый — wireguard + gvisor)
-      - name: Cache Go modules (server_src)
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/go/pkg/mod/golang.zx2c4.com
-            ~/go/pkg/mod/gvisor.dev
-            ~/go/pkg/mod/cache/download/golang.zx2c4.com
-            ~/go/pkg/mod/cache/download/gvisor.dev
-          key: go-mod-server-${{ hashFiles('server_src/go.mod') }}
-          restore-keys: go-mod-server-
-
-      - name: Cache Wails CLI
-        id: cache-wails
-        uses: actions/cache@v5
-        with:
-          path: ~/go/bin/wails.exe
-          key: ${{ runner.os }}-wails-cli-v2.16.0-go1.26
-
-      - name: Install Wails CLI
-        if: steps.cache-wails.outputs.cache-hit != 'true'
+          go-version: '1.26'
+          cache-dependency-path: |
+            go.sum
+            go_client/go.sum
+            server_src/go.sum
+      - name: Install Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
-
-      - name: Ensure embed stubs exist
-        shell: pwsh
+      - name: Build Windows package
+        run: .\build.ps1
+      - name: Test and vet
         run: |
-          if (-not (Test-Path "wdtt-client.exe")) {
-            [byte[]]$mz = @(0x4D,0x5A) + (New-Object byte[] 62)
-            [IO.File]::WriteAllBytes("wdtt-client.exe", $mz)
-          }
-          if (-not (Test-Path "assets/server/wdtt-server")) {
-            New-Item -ItemType Directory -Force -Path "assets/server" | Out-Null
-            [byte[]]$elf = @(0x7F,0x45,0x4C,0x46) + (New-Object byte[] 60)
-            [IO.File]::WriteAllBytes("assets/server/wdtt-server", $elf)
-          }
-
-      - name: Install dependencies
-        run: go mod tidy
-
-      # ── Кэш бинарников ───────────────────────────────────────────────────────
-      - name: Cache wdtt-server binary
-        id: cache-server
-        uses: actions/cache@v5
-        with:
-          path: assets/server/wdtt-server
-          key: wdtt-server-${{ hashFiles('server_src/**') }}
-
-      # Восстанавливаем локальный слой (Windows-build-фиксы) поверх
-      # go_client/, если дерево вдруг пришло без него (свежий форк/мануальный сброс).
-      - name: Re-apply local go_client layer
-        shell: bash
-        run: bash .agent/local/go-client-local/apply.sh
-
-      - name: Cache wdtt-client.exe binary
-        id: cache-client
-        uses: actions/cache@v5
-        with:
-          path: wdtt-client.exe
-          key: wdtt-client-${{ hashFiles('go_client/**') }}
-
-      # Собираем wdtt-server (Linux amd64) — только если исходники изменились
-      - name: Build wdtt-server
-        if: steps.cache-server.outputs.cache-hit != 'true'
-        working-directory: server_src
-        run: |
-          Remove-Item -Force -ErrorAction SilentlyContinue ..\assets\server\wdtt-server
-          go mod tidy
-          $env:GOOS = "linux"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-          go build -ldflags="-s -w" -o ../assets/server/wdtt-server .
-
-      # Собираем wdtt-client.exe — только если исходники изменились
-      - name: Build wdtt-client.exe
-        if: steps.cache-client.outputs.cache-hit != 'true'
-        working-directory: go_client
-        run: |
-          Remove-Item -Force -ErrorAction SilentlyContinue ..\wdtt-client.exe
-          go mod tidy
-          go build -ldflags="-s -w" -o ../wdtt-client.exe .
-
-      - name: Set app version in wails.json
-        shell: bash
-        run: |
-          jq --arg v "${{ needs.check-version.outputs.version }}" \
-             '.info.productVersion = $v' wails.json > wails.tmp.json
-          mv wails.tmp.json wails.json
-
-      - name: Build WinDTT with Wails
-        run: |
-          wails build `
-            -platform windows/amd64 `
-            -ldflags "-s -w" `
-            -o "WinDTT-v${{ needs.check-version.outputs.version }}.exe"
-
-      # ── Подпись (self-signed, без timestamp) ─────────────────────────────────
-      - name: Sign (self-signed)
-        shell: pwsh
+          go test -mod=readonly ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet -mod=readonly ./...
+      - name: Sign release executable with a self-signed certificate
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         working-directory: build/bin
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
         run: |
-          $exe = "WinDTT-v${{ needs.check-version.outputs.version }}.exe"
-          $cert = New-SelfSignedCertificate `
-            -Type CodeSigningCert `
-            -Subject "CN=WinDTT, O=WinDTT Project, C=RU" `
-            -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 `
-            -CertStoreLocation "Cert:\CurrentUser\My" `
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert `
+            -Subject 'CN=WinDTT, O=WinDTT Project, C=RU' -KeyAlgorithm RSA -KeyLength 2048 `
+            -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' `
             -NotAfter (Get-Date).AddYears(3)
-          # Без -TimestampServer — убирает UnknownError от недоступного сервера
-          $result = Set-AuthenticodeSignature `
-            -FilePath $exe -Certificate $cert `
-            -HashAlgorithm SHA256
-          Write-Host "Подпись: $($result.Status) — $($result.StatusMessage)"
-          # Self-signed сертификат без цепочки к доверенному root ВСЕГДА даёт
-          # Status=UnknownError ("root certificate which is not trusted") —
-          # это ожидаемо, не значит что подпись не встала. Падаем только если
-          # сертификат реально не прикрепился к файлу.
-          if ($result.Status -eq 'NotSigned' -or $null -eq $result.SignerCertificate) {
-            Write-Error "Подпись не удалась: $($result.StatusMessage)"
-            exit 1
+          $signature = Set-AuthenticodeSignature -FilePath "WinDTT-v$env:VERSION.exe" `
+            -Certificate $certificate -HashAlgorithm SHA256
+          if ($signature.Status -eq 'NotSigned' -or $null -eq $signature.SignerCertificate) {
+            throw "Could not sign WinDTT: $($signature.StatusMessage)"
           }
-
-      # Один файл — wdtt-client.exe вшит внутрь через go:embed
-      - name: Upload
-        uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: WinDTT-v${{ needs.check-version.outputs.version }}-windows
-          path: build/bin/WinDTT-v${{ needs.check-version.outputs.version }}.exe
+          name: windtt-windows-amd64
+          path: build/bin/WinDTT-v${{ needs.version.outputs.number }}.exe
+          if-no-files-found: error
           retention-days: 7
 
-  build-macos:
-    needs: check-version
-    if: needs.check-version.outputs.changed == 'true'
+  macos:
+    name: macOS universal
+    needs: version
     runs-on: macos-15
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          go-version: "1.26"
-          cache: false
-
-      - name: Cache Go modules
-        uses: actions/cache@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/Library/Caches/go-build
-          key: go-mod-darwin-${{ hashFiles('go.mod', 'go_client/go.mod', 'server_src/go.mod') }}
-          restore-keys: go-mod-darwin-
-
-      - name: Cache Wails CLI
-        id: cache-wails
-        uses: actions/cache@v5
-        with:
-          path: ~/go/bin/wails
-          key: darwin-wails-cli-v2.16.0-go1.26
-
-      - name: Install Wails CLI
-        if: steps.cache-wails.outputs.cache-hit != 'true'
+          go-version: '1.26'
+          cache-dependency-path: |
+            go.sum
+            go_client/go.sum
+            server_src/go.sum
+      - name: Install Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
-
-      # go:embed требует, чтобы файлы существовали на момент go mod tidy —
-      # содержимое неважно, ниже оно перезаписывается настоящими бинарниками.
-      - name: Ensure embed stubs exist
+      - name: Build embedded binaries
         run: |
-          if [ ! -f "wdtt-client.exe" ]; then
-            printf '\xCF\xFA\xED\xFE' > wdtt-client.exe
-          fi
-          if [ ! -f "assets/server/wdtt-server" ]; then
-            mkdir -p assets/server
-            printf '\x7F\x45\x4C\x46' > assets/server/wdtt-server
-          fi
-
-      - name: Install dependencies
-        run: go mod tidy
-
-      # ── Кэш бинарников (пропускаем пересборку, если исходники не менялись) ──
-      - name: Cache wdtt-server binary
-        id: cache-server-mac
-        uses: actions/cache@v5
+          bash patches/go-client/apply.sh
+          mkdir -p assets/server
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C server_src build -mod=readonly -trimpath -ldflags '-s -w' -o ../assets/server/wdtt-server .
+          temporary_binaries=$(mktemp -d)
+          trap 'rm -rf -- "$temporary_binaries"' EXIT
+          for architecture in amd64 arm64; do
+            GOOS=darwin GOARCH="$architecture" CGO_ENABLED=0 go -C go_client build -mod=readonly -trimpath -ldflags '-s -w' -o "$temporary_binaries/wdtt-$architecture" .
+          done
+          lipo -create -output wdtt-client.exe "$temporary_binaries/wdtt-amd64" "$temporary_binaries/wdtt-arm64"
+      - name: Test and vet
+        run: |
+          go test -mod=readonly ./...
+          go vet -mod=readonly ./...
+      - name: Build, sign and package macOS app
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          wails build -m -nosyncgomod -platform darwin/universal -ldflags '-s -w'
+          cp LICENSE build/bin/WinDTT.app/Contents/Resources/LICENSE
+          cd build/bin
+          codesign --force --deep --sign - WinDTT.app
+          codesign --verify --deep --strict WinDTT.app
+          ditto -c -k --keepParent WinDTT.app "WinDTT-v$VERSION-macos.zip"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          path: assets/server/wdtt-server
-          key: wdtt-server-darwin-${{ hashFiles('server_src/**') }}
-
-      - name: Cache wdtt-client binary
-        id: cache-client-mac
-        uses: actions/cache@v5
-        with:
-          path: wdtt-client.exe
-          key: wdtt-client-darwin-universal-${{ hashFiles('go_client/**') }}
-
-      # Собираем wdtt-server (Linux amd64, чистый Go — CGO не нужен)
-      - name: Build wdtt-server
-        if: steps.cache-server-mac.outputs.cache-hit != 'true'
-        working-directory: server_src
-        run: |
-          rm -f ../assets/server/wdtt-server
-          go mod tidy
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../assets/server/wdtt-server .
-
-      # Собираем wdtt-client для обеих архитектур и склеиваем через lipo:
-      # приложение собирается как darwin/universal, поэтому встроенный сайдкар
-      # тоже обязан быть universal — иначе на одной из архитектур он не запустится.
-      - name: Build wdtt-client (universal)
-        if: steps.cache-client-mac.outputs.cache-hit != 'true'
-        working-directory: go_client
-        run: |
-          rm -f ../wdtt-client.exe ../wdtt-client-amd64 ../wdtt-client-arm64
-          go mod tidy
-          CGO_ENABLED=0 GOARCH=amd64 go build -ldflags="-s -w" -o ../wdtt-client-amd64 .
-          CGO_ENABLED=0 GOARCH=arm64 go build -ldflags="-s -w" -o ../wdtt-client-arm64 .
-          lipo -create -output ../wdtt-client.exe ../wdtt-client-amd64 ../wdtt-client-arm64
-          lipo -info ../wdtt-client.exe
-          rm -f ../wdtt-client-amd64 ../wdtt-client-arm64
-
-      - name: Set app version in wails.json
-        shell: bash
-        run: |
-          jq --arg v "${{ needs.check-version.outputs.version }}" \
-             '.info.productVersion = $v' wails.json > wails.tmp.json
-          mv wails.tmp.json wails.json
-
-      - name: Build WinDTT with Wails (universal)
-        run: |
-          wails build \
-            -platform darwin/universal \
-            -ldflags "-s -w"
-
-      # ── Подпись (ad-hoc, бесплатная) ─────────────────────────────────────────
-      # Без Apple Developer ID нотаризация недоступна — Gatekeeper всё равно
-      # предупредит при первом запуске скачанного .app (см. README).
-      # Ad-hoc подпись обязательна хотя бы для того, чтобы .app вообще
-      # запускался на Apple Silicon.
-      - name: Sign (ad-hoc)
-        working-directory: build/bin
-        run: |
-          codesign --force --deep --sign - "WinDTT.app"
-          codesign --verify --verbose "WinDTT.app"
-
-      - name: Package .app into .zip (ditto сохраняет bundle-структуру)
-        working-directory: build/bin
-        run: |
-          ditto -c -k --keepParent "WinDTT.app" "WinDTT-v${{ needs.check-version.outputs.version }}-macos.zip"
-
-      - name: Upload
-        uses: actions/upload-artifact@v5
-        with:
-          name: WinDTT-v${{ needs.check-version.outputs.version }}-macos
-          path: build/bin/WinDTT-v${{ needs.check-version.outputs.version }}-macos.zip
+          name: windtt-macos-universal
+          path: build/bin/WinDTT-v${{ needs.version.outputs.number }}-macos.zip
+          if-no-files-found: error
           retention-days: 7
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.26'
+          cache-dependency-path: |
+            go.sum
+            go_client/go.sum
+            server_src/go.sum
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libglib2.0-bin gsettings-desktop-schemas dbus-x11 xvfb xauth
+      - name: Build Linux packages
+        run: |
+          bash patches/go-client/apply.sh
+          bash build-linux.sh
+      - name: Test and vet the GUI
+        run: |
+          go test -mod=readonly -tags webkit2_41 ./...
+          go vet -mod=readonly -tags webkit2_41 ./...
+      - name: Test and vet client and server modules
+        if: matrix.arch == 'amd64'
+        run: |
+          go -C go_client test -mod=readonly -timeout 4m ./...
+          go -C go_client vet -mod=readonly ./...
+          go -C server_src test -mod=readonly ./...
+          go -C server_src vet -mod=readonly ./...
+      - name: Test WebKitGTK dialogs
+        run: dbus-run-session -- xvfb-run -a env WDTT_TEST_GTK=1 GDK_BACKEND=x11 go test -mod=readonly -tags production,webkit2_41 -run TestLinuxWebViewBridge -v -timeout 90s .
+      - name: Verify both package files
+        env:
+          PACKAGE_NAME: WinDTT-v${{ needs.version.outputs.number }}-linux-${{ matrix.arch }}
+        run: |
+          test -s "build/bin/$PACKAGE_NAME.deb"
+          test -s "build/bin/$PACKAGE_NAME.tar.gz"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: windtt-linux-${{ matrix.arch }}
+          path: |
+            build/bin/WinDTT-v${{ needs.version.outputs.number }}-linux-${{ matrix.arch }}.deb
+            build/bin/WinDTT-v${{ needs.version.outputs.number }}-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish tagged release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: windtt-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify assets and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          cp LICENSE release-assets/
+          cd release-assets
+          files=(
+            "WinDTT-$RELEASE_TAG.exe"
+            "WinDTT-$RELEASE_TAG-macos.zip"
+            "WinDTT-$RELEASE_TAG-linux-amd64.deb"
+            "WinDTT-$RELEASE_TAG-linux-amd64.tar.gz"
+            "WinDTT-$RELEASE_TAG-linux-arm64.deb"
+            "WinDTT-$RELEASE_TAG-linux-arm64.tar.gz"
+            LICENSE
+          )
+          for file in "${files[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "Missing release asset: $file" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes "${files[@]}" SHA256SUMS

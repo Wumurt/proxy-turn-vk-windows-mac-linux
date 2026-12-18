@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math/rand"
 	"net"
@@ -92,8 +93,53 @@ func workerRetryDelay(attempt int) time.Duration {
 	return d + time.Duration(rand.Intn(500))*time.Millisecond
 }
 
+type workerTURNRoute struct {
+	target turnTarget
+	index  int
+}
+
+// Keep observations tied to the active sessions of a single set of TURN credentials.
+type groupTURNRoutes struct {
+	mu     sync.Mutex
+	active map[workerTURNRoute]int
+}
+
+func (r *groupTURNRoutes) connected(route workerTURNRoute) func() {
+	r.mu.Lock()
+	if r.active == nil {
+		r.active = make(map[workerTURNRoute]int)
+	}
+	r.active[route]++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		if r.active[route] == 1 {
+			delete(r.active, route)
+		} else {
+			r.active[route]--
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *groupTURNRoutes) preferred(current workerTURNRoute, alternateOnly bool) (workerTURNRoute, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var alternative workerTURNRoute
+	var found bool
+	for route := range r.active {
+		if route.target != current.target {
+			alternative, found = route, true
+		} else if !alternateOnly {
+			return current, true
+		}
+	}
+	return alternative, found
+}
+
 // WorkerGroup:
-// Запускает 9 потоков с одними кредами. Ротации нет — работает до смерти воркеров.
+// Запускает потоки с одними кредами. При сбое DTLS воркер пробует следующий TURN.
 func WorkerGroup(
 	ctx context.Context,
 	groupID int,
@@ -121,9 +167,9 @@ func WorkerGroup(
 		}
 	}
 
-	var configSent int32
-	if !getConfig {
-		configSent = 1
+	var config *sessionConfigRequest
+	if getConfig && configCh != nil {
+		config = &sessionConfigRequest{output: configCh}
 	}
 
 	// Doze-mode пауза
@@ -155,9 +201,9 @@ func WorkerGroup(
 	log.Printf("[ГРУППА #%d] Креды OK, TURN %s, воркеров: %d", groupID, strings.Join(creds.TurnURLs, ", "), len(workerIDs))
 	markDiagCredsReady()
 
-	var configRequestInFlight int32
 	var wg sync.WaitGroup
 	var credsMu sync.RWMutex
+	routes := new(groupTURNRoutes)
 	var refreshMu sync.Mutex
 	var lastCredRefresh atomic.Int64
 
@@ -184,6 +230,7 @@ func WorkerGroup(
 
 		credsMu.Lock()
 		creds = &Credentials{User: u, Pass: p, TurnURLs: urls, CacheStreamID: credStreamID}
+		routes = new(groupTURNRoutes)
 		credsMu.Unlock()
 		lastCredRefresh.Store(time.Now().Unix())
 		log.Printf("[TURN] Креды обновлены после %s, TURN %s", reason, strings.Join(urls, ", "))
@@ -227,8 +274,9 @@ func WorkerGroup(
 				}
 			}
 
-			shouldGetConfig := getConfig
 			attempt := 0
+			turnIndex := wid
+			firstSession := true
 			quotaStreak := 0 // сколько раз подряд VK ответил «квота исчерпана»
 
 			for {
@@ -236,37 +284,39 @@ func WorkerGroup(
 					return
 				}
 
-				getConf := false
-				if shouldGetConfig && atomic.LoadInt32(&configSent) == 0 {
-					getConf = atomic.CompareAndSwapInt32(&configRequestInFlight, 0, 1)
-				}
-				var cc chan<- string
-				if getConf {
-					cc = configCh
-				}
-
 				credsMu.RLock()
 				credsSnapshot := *creds
 				credsSnapshot.TurnURLs = cloneStringSlice(creds.TurnURLs)
+				routeState := routes
 				credsMu.RUnlock()
 
 				sessStarted := time.Now()
-				configDelivered, sessErr := RunSession(ctx, tp, peer, d, localPort,
-					getConf, cc, wid, &credsSnapshot, deviceID, password, stats, allocateTicker.C)
+				target, sessErr := selectTurnTarget(tp, credsSnapshot.TurnURLs, turnIndex)
+				route := workerTURNRoute{target: target, index: turnIndex}
+				if sessErr == nil {
+					if firstSession {
+						if preferred, ok := routeState.preferred(route, false); ok {
+							route = preferred
+						}
+					}
+					sessErr = RunSession(ctx, tp, peer, d, localPort,
+						config, wid, route, routeState, &credsSnapshot, deviceID, password, stats, allocateTicker.C)
+				}
+				firstSession = false
 
 				quotaRetry := false
 				fastRetry := false
-				if getConf {
-					if configDelivered {
-						atomic.StoreInt32(&configSent, 1)
-					} else {
-						atomic.StoreInt32(&configRequestInFlight, 0)
-					}
-				}
-
 				if sessErr != nil {
 					if ctx.Err() != nil {
 						return
+					}
+					if errors.Is(sessErr, errDTLSHandshake) || errors.Is(sessErr, errWrapAuthTimeout) {
+						turnIndex = route.index + 1
+						if errors.Is(sessErr, errSilentTURNRelay) {
+							if preferred, ok := routeState.preferred(route, true); ok {
+								turnIndex = preferred.index
+							}
+						}
 					}
 					errStr := sessErr.Error()
 					errStrLower := strings.ToLower(errStr)

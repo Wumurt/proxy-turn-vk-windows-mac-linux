@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WinDTT — System VPN
+Name[ru]=WinDTT — Системный VPN
+Comment=Route system traffic through WireGuard over VK TURN
+Comment[ru]=Системный туннель WireGuard через VK TURN
+Exec=windtt --system-vpn --split
+Icon=windtt
+Terminal=false
+Categories=Network;

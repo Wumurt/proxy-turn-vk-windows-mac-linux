@@ -1,8 +1,8 @@
 # RepoResident harness manual
 
-RepoResident is a file-based operating harness for coding agents working in this repository. It
-gives each session the current project state, a procedure for its task type, and only the project
-knowledge relevant to that work.
+This directory records project state, architectural decisions, and the history of previous sessions.
+Start with [AGENTS.md](../AGENTS.md) for shared agent instructions and [CONTRIBUTING.md](../CONTRIBUTING.md)
+for build and test commands. The engine patch used by builds lives in [patches/go-client/](../patches/go-client/).
 
 ## Design principles
 

@@ -103,7 +103,7 @@ func (a *App) SystemProxyStatus() bool {
 // SystemProxySupported сообщает фронтенду, доступна ли фича системного прокси
 // на текущей ОС (только Windows — WinINET/реестр).
 func (a *App) SystemProxySupported() bool {
-	return sysProxySupported()
+	return a.systemVPN == nil && sysProxySupported()
 }
 
 // SystemProxyEnable включает системный HTTP-прокси через WinINET.
@@ -111,6 +111,9 @@ func (a *App) SystemProxySupported() bool {
 // и направляет WinINET на него.
 // Возвращает пустую строку при успехе, иначе — текст ошибки для UI.
 func (a *App) SystemProxyEnable() string {
+	if a.systemVPN != nil {
+		return "В режиме системного VPN приложения используют маршруты Linux"
+	}
 	a.sysProxyMu.Lock()
 	defer a.sysProxyMu.Unlock()
 	if a.sysProxyOn.Load() {

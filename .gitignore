@@ -13,8 +13,17 @@ build/windows/info.json
 build/windows/wails.exe.manifest
 
 # Runtime secrets/cache written next to the executable
+.env
+.env.*
+!.env.example
+windtt_config.json
+wg-turn.conf
+system_proxy_backup.json
 vk-creds.json
 teams_creds.json
+geosite.dat
+geoip.dat
+*.log
 webview2_vk/
 webview2_captcha/
 

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"wdtt/internal/systemvpn"
 )
 
 const (
@@ -33,7 +35,7 @@ func netSignature() (string, error) {
 
 	entries := make([]string, 0, len(ifs))
 	for _, ifc := range ifs {
-		if ifc.Flags&net.FlagLoopback != 0 {
+		if ifc.Flags&net.FlagLoopback != 0 || ifc.Name == systemvpn.Interface {
 			continue
 		}
 		addrs, err := netAddrsFn(ifc)
