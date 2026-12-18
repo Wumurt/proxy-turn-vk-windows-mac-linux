@@ -6,3 +6,14 @@ Exec=windtt
 Icon=windtt
 Terminal=false
 Categories=Network;
+Actions=SystemVPN;SplitVPN;
+
+[Desktop Action SystemVPN]
+Name=System VPN
+Name[ru]=Системный VPN
+Exec=windtt --system-vpn
+
+[Desktop Action SplitVPN]
+Name=System VPN with split routing
+Name[ru]=Системный VPN с ЧС и БС
+Exec=windtt --system-vpn --split

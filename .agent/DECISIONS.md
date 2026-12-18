@@ -3,6 +3,16 @@
 # Cap 50 active lines; maintain.md moves superseded/expired ones to the Archive section.
 # Format: `D<n> <YYYY-MM-DD> [scope] decision — why. (Supersedes D<m>.)`
 
+- D43 2026-12-19 [repository] Build and test the supported platforms on PRs and main pushes. Publish matching version tags after the same checks. Keep desktop engine patches in `patches/go-client/` and use the developer's Go proxy configuration. This updates the patch location in D13 and replaces the local proxy default in D3.
+
+- D42 2026-12-18 [linux] A dedicated desktop entry opens system VPN with saved routing rules. A direct CIDR rule covers the LAN use case. Start PolicyKit authorization at Connect, before spawning the engine.
+
+- D41 2026-12-18 [linux] System split mode reuses routing policies, resolves explicit websites to IPv4 at Connect and uses a separate marked scope for app overrides. VK credential DNS uses underlay resolvers and falls back to the existing DoH preset when none are known.
+
+- D40 2026-12-18 [linux] Full VPN can bypass one explicitly selected directly connected IPv4 LAN. Pin the route and firewall exception to its interface, and record ownership atomically for cleanup.
+
+- D39 2026-12-18 [linux] Full VPN is a separate WireGuard/VK Teams launch mode using a root helper, cgroup socket marks for control traffic, and an IPv6 egress guard. The existing VPS protocol is IPv4-only.
+
 - D38 2026-12-17 [linux] Use Wails with GTK 3/WebKitGTK 4.1 and Ayatana AppIndicator, available on Ubuntu 24.04 and 26.04, and package the native engine in the GUI for amd64/arm64.
 - D37 2026-12-17 [linux] Use per-user XDG configuration and an instance lock so a packaged binary under /usr can save settings and two same-directory processes cannot replace the same proxy backup.
 - D36 2026-12-17 [linux] Use GNOME GSettings for desktop proxying with shared backup/restore; keep local SOCKS5/HTTP available across desktop environments.

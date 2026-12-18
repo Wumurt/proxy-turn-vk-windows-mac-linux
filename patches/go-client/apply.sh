@@ -5,6 +5,9 @@
 #   GOOS=windows build compatibility (listenUDP with retry + dynamic-port
 #   fallback, TUN-fd unavailable on Windows) and the desktop-only `-mode raw`
 #   path (raw IP over the local UDP listener, plus a machine-readable RAWCONF).
+#   Config requests are assigned after the relay session is established.
+#   A failed DTLS handshake advances the worker's TURN address.
+#   Startup prefers active TURN routes and switches early from silent paths.
 # Source of truth: this file + go-client-local.patch in this directory.
 # Upstream sync (sync.yml) wipes go_client/ (rm -rf + cp -r), so this script is
 # run right after the copy to bring the deltas back as a reviewable layer inside
@@ -53,7 +56,7 @@ if (git apply "${check_args[@]}" "$PATCH" >/dev/null 2>&1); then
   echo "GO-CLIENT-LAYER: applied (local go_client layer restored)"
 else
   echo "GO-CLIENT-LAYER: FAILED to apply — upstream go_client drifted from the patch." >&2
-  echo "  Fix/rebase $PATCH against the new upstream (see .agent/local/go-client-local/)." >&2
+  echo "  Rebase $PATCH against the new upstream source." >&2
   echo "  Do NOT silence this: skipping it silently drops the local layer." >&2
   exit 1
 fi

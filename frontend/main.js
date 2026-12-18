@@ -4,6 +4,10 @@
 
 const state = {
   tunnelRunning:  false,
+  systemVPNStatus: 'off',
+  systemVPNMode: false,
+  systemVPNLAN: '',
+  systemVPNSplit: false,
   tunnelPaused:   false,
   socksRunning:   false,
   logEntries:     [],   // [{ts, msg, lv}] — общий (туннель + маршрутизация + прокси)
@@ -154,6 +158,7 @@ window.addEventListener('load', async () => {
   // бэкенд-вызовов, чтобы UI ожил даже при ошибке загрузки конфига.
   window.runtime.EventsOn('log', onLog);
   window.runtime.EventsOn('tunnel:status', onTunnelStatus);
+  window.runtime.EventsOn('systemvpn:status', onSystemVPNStatus);
   window.runtime.EventsOn('tunnel:workers', onWorkers);
   window.runtime.EventsOn('tunnel:captcha', onCaptcha);
   window.runtime.EventsOn('tunnel:captcha:done', onCaptchaDone);
@@ -174,6 +179,23 @@ window.addEventListener('load', async () => {
   updateVkModeControls();
 
   // Каждый бэкенд-вызов изолирован: сбой одного не обрывает инициализацию.
+  try {
+    if (await window.go.main.App.SystemVPNMode()) {
+      state.systemVPNMode = true;
+      state.systemVPNLAN = await window.go.main.App.SystemVPNLAN();
+      document.querySelector('[data-tab="proxy"]').hidden = true;
+      state.systemVPNSplit = await window.go.main.App.SystemVPNSplit();
+      if (state.systemVPNSplit) {
+        document.getElementById('system-vpn-split-hint').hidden = false;
+        const defaults = document.getElementById('rr-default-policy');
+        defaults.querySelector('[value="proxy"]').textContent = 'ЧС — через туннель';
+        defaults.querySelector('[value="direct"]').textContent = 'БС — напрямую';
+        defaults.querySelector('[value="block"]').disabled = true;
+      }
+      onSystemVPNStatus('off');
+    }
+  } catch (e) { console.error('SystemVPNMode:', e); }
+
   try {
     const sysProxySupported = await window.go.main.App.SystemProxySupported();
     if (!sysProxySupported) {
@@ -971,10 +993,26 @@ function onTunnelStatus(s) {
   updateTunnelUI();
 }
 
+function onSystemVPNStatus(status) {
+  state.systemVPNStatus = status;
+  const notice = document.getElementById('system-vpn-notice');
+  notice.hidden = false;
+  notice.textContent = {
+    off: 'Системный VPN • выберите WireGuard и VK Teams',
+    waiting: 'Системный VPN • ожидает туннель. Трафик для VPN временно заблокирован.',
+    active: state.systemVPNSplit
+      ? 'Системный VPN • применяются правила маршрутизации, внешний IPv6 заблокирован'
+      : 'Системный VPN • IPv4 и DNS через WireGuard, внешний IPv6 заблокирован',
+    error: 'Системный VPN • ошибка настройки. Нажмите «Стоп», чтобы восстановить доступ.',
+  }[status] + (state.systemVPNLAN ? ' • LAN ' + state.systemVPNLAN + ' напрямую' : '');
+  updateTunnelUI();
+}
+
 function onWorkers(w) {
   state.activeWorkers = w.active;
   state.totalWorkers  = w.total;
   updateWorkersUI();
+  updateStatusBadge();
 }
 
 function onCaptcha(msg) {
@@ -1016,9 +1054,9 @@ function updateTunnelUI() {
   // паузу, поэтому статус-событие больше не стирает показанную задержку.
   updateStatusBadge();
 
-  btnConnect.disabled = r;
+  btnConnect.disabled = r || btnConnect.classList.contains('is-busy');
   btnPause.disabled   = !r;
-  btnStop.disabled    = !r;
+  btnStop.disabled    = !r && state.systemVPNStatus === 'off';
 }
 
 function updateWorkersUI() {
@@ -1190,6 +1228,9 @@ function updateStatusBadge() {
   const dot = '<span class="dot"></span> ';
   if (state.tunnelRunning && state.tunnelPaused) {
     sb.innerHTML = dot + 'Туннель пауза';
+    sb.className = 'badge paused';
+  } else if (state.tunnelRunning && (state.systemVPNMode ? state.systemVPNStatus !== 'active' : !state.activeWorkers)) {
+    sb.innerHTML = dot + 'Подключение…';
     sb.className = 'badge paused';
   } else if (state.tunnelRunning) {
     const ping = state.lastPingMs != null ? ` ${state.lastPingMs}ms` : '';

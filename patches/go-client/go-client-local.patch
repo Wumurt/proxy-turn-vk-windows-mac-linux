@@ -1,0 +1,849 @@
+diff --git a/go_client/listen.go b/go_client/listen.go
+index 7b55f7f..e98cb5b 100644
+--- a/go_client/listen.go
++++ b/go_client/listen.go
+@@ -1,3 +1,5 @@
++//go:build !windows
++
+ package main
+ 
+ import (
+diff --git a/go_client/listen_windows.go b/go_client/listen_windows.go
+new file mode 100644
+index 0000000..d8a3af8
+--- /dev/null
++++ b/go_client/listen_windows.go
+@@ -0,0 +1,35 @@
++//go:build windows
++
++package main
++
++import (
++	"fmt"
++	"log"
++	"net"
++	"time"
++)
++
++// listenUDP binds a UDP socket. On Windows a just-exited client process can
++// briefly hold the port (lingering socket), so the bind is retried a few times
++// and falls back to a random dynamic port, mirroring the pre-upstream engine.
++func listenUDP(addr string) (net.PacketConn, error) {
++	conn, err := net.ListenPacket("udp", addr)
++	if err == nil {
++		return conn, nil
++	}
++	for i := 0; i < 5; i++ {
++		log.Printf("[ОЖИДАНИЕ] Порт %s занят (возможно, старый процесс завершается). Жду... (%d/5)", addr, i+1)
++		time.Sleep(time.Second)
++		conn, err = net.ListenPacket("udp", addr)
++		if err == nil {
++			return conn, nil
++		}
++	}
++	log.Printf("[АВТО-ПОРТ] Порт %s всё ещё занят. Пробую случайный динамический порт...", addr)
++	conn, err = net.ListenPacket("udp", "127.0.0.1:0")
++	if err != nil {
++		return nil, fmt.Errorf("bind dynamic port: %w", err)
++	}
++	log.Printf("[АВТО-ПОРТ] Слушаю на %s", conn.LocalAddr())
++	return conn, nil
++}
+diff --git a/go_client/main.go b/go_client/main.go
+index ba7e15a..80947ba 100644
+--- a/go_client/main.go
++++ b/go_client/main.go
+@@ -9,6 +9,7 @@ import (
+ 	"net"
+ 	"os"
+ 	"os/signal"
++	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
+@@ -187,7 +188,7 @@ func main() {
+ 	obfsMode := flag.String("obfs", "audio", "режим обфускации (audio/video/unified)")
+ 	teamsCache := flag.String("teams-cache", "", "файл кэша кредов VK Teams (только -vk-auth teams)")
+ 	checkHashes := flag.Bool("check-hashes", false, "проверить VK-хеши и выйти")
+-	connMode := flag.String("mode", "vpn", "режим клиента (vpn|socks|rawtun)")
++	connMode := flag.String("mode", "vpn", "режим клиента (vpn|socks|rawtun|raw)")
+ 	socksAddr := flag.String("socks", "127.0.0.1:1080", "локальный SOCKS5 (только -mode socks)")
+ 	socksAuth := flag.Bool("socks-auth", false, "требовать логин и пароль SOCKS5")
+ 	socksUser := flag.String("socks-user", "", "логин SOCKS5")
+@@ -204,7 +205,7 @@ func main() {
+ 
+ 	flag.Parse()
+ 	activeConnMode := strings.ToLower(strings.TrimSpace(*connMode))
+-	if activeConnMode != "socks" && activeConnMode != "rawtun" {
++	if activeConnMode != "socks" && activeConnMode != "rawtun" && activeConnMode != "raw" {
+ 		activeConnMode = "vpn"
+ 	}
+ 	if activeConnMode == "socks" && *socksAuth {
+@@ -301,7 +302,7 @@ func main() {
+ 		WrapKey:   wrapKey,
+ 		ObfsMode:  normalizeObfsMode(*obfsMode),
+ 		NoDTLS:    *noDTLS,
+-		RawMode:   activeConnMode == "rawtun",
++		RawMode:   activeConnMode == "rawtun" || activeConnMode == "raw",
+ 		Transport: activeTurnTransport,
+ 	}
+ 
+@@ -378,9 +379,9 @@ func main() {
+ 	stopLocalConn := context.AfterFunc(ctx, func() { _ = localConn.Close() })
+ 	defer stopLocalConn()
+ 
+-	_, localPort, _ := net.SplitHostPort(*listen)
+-	if localPort == "" {
+-		localPort = "9000"
++	localPort := "9000"
++	if ua, ok := localConn.LocalAddr().(*net.UDPAddr); ok && ua.Port > 0 {
++		localPort = strconv.Itoa(ua.Port)
+ 	}
+ 
+ 	numGroups := (*numW + groupSize - 1) / groupSize
+@@ -401,7 +402,7 @@ func main() {
+ 	log.Println("[КЛИЕНТ] ═══════════════════════════════════════")
+ 	log.Printf("[КЛИЕНТ] Воркеров: %d (групп: %d, по %d)", *numW, numGroups, groupSize)
+ 	log.Printf("[КЛИЕНТ] Хешей: %d", len(hashes))
+-	log.Printf("[КЛИЕНТ] Слушаю %s, сервер %s", *listen, *peerAddr)
++	log.Printf("[КЛИЕНТ] Слушаю %s, сервер %s", localConn.LocalAddr(), *peerAddr)
+ 	log.Printf("[КЛИЕНТ] TURN-транспорт: %s", strings.ToUpper(tp.Transport))
+ 	if len(tp.Hosts) > 0 {
+ 		log.Printf("[КЛИЕНТ] Свои TURN-адреса: %s", strings.Join(tp.Hosts, ", "))
+@@ -454,6 +455,10 @@ func main() {
+ 					return
+ 				}
+ 				ip, dnsCSV, mtuStr := parts[0], parts[1], parts[2]
++				// Desktop host reads this line to build its userspace netstack;
++				// the actual bound address matters because listenUDP may fall back
++				// to a dynamic port on Windows.
++				fmt.Printf("RAWCONF:%s|%s|%s|%s\n", ip, dnsCSV, mtuStr, localConn.LocalAddr())
+ 				fmt.Println()
+ 				fmt.Println("╔══════════════ RAW Конфиг ══════════════╗")
+ 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("IP = %s", ip))
+@@ -461,6 +466,11 @@ func main() {
+ 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("MTU = %s", mtuStr))
+ 				fmt.Println("╚══════════════════════════════════════╝")
+ 
++				if activeConnMode == "raw" {
++					log.Printf("[RAW] Desktop raw-IP через локальный UDP %s", localConn.LocalAddr())
++					return
++				}
++
+ 				if *tunFdSock == "" {
+ 					log.Println("[RAW] Ошибка: -tun-fd-sock не указан")
+ 					return
+diff --git a/go_client/tun_fd.go b/go_client/tun_fd.go
+index 7ebd698..0b31597 100644
+--- a/go_client/tun_fd.go
++++ b/go_client/tun_fd.go
+@@ -1,3 +1,5 @@
++//go:build !windows
++
+ package main
+ 
+ import (
+diff --git a/go_client/tun_fd_windows.go b/go_client/tun_fd_windows.go
+new file mode 100644
+index 0000000..17fdd36
+--- /dev/null
++++ b/go_client/tun_fd_windows.go
+@@ -0,0 +1,15 @@
++//go:build windows
++
++package main
++
++import (
++	"fmt"
++	"os"
++)
++
++// recvTunFD receives a TUN fd over a unix socket (Android-only feature,
++// -mode rawtun). Windows has no unix sockets and runs userspace netstack
++// instead, so this mode is unavailable here.
++func recvTunFD(sockPath string) (*os.File, error) {
++	return nil, fmt.Errorf("tun-fd-sock: not supported on windows")
++}
+\ No newline at end of file
+diff --git a/go_client/group.go b/go_client/group.go
+index e25f99a..3f214a6 100644
+--- a/go_client/group.go
++++ b/go_client/group.go
+@@ -2,6 +2,7 @@ package main
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"log"
+ 	"math/rand"
+ 	"net"
+@@ -92,8 +93,53 @@ func workerRetryDelay(attempt int) time.Duration {
+ 	return d + time.Duration(rand.Intn(500))*time.Millisecond
+ }
+ 
++type workerTURNRoute struct {
++	target turnTarget
++	index  int
++}
++
++// Keep observations tied to the active sessions of a single set of TURN credentials.
++type groupTURNRoutes struct {
++	mu     sync.Mutex
++	active map[workerTURNRoute]int
++}
++
++func (r *groupTURNRoutes) connected(route workerTURNRoute) func() {
++	r.mu.Lock()
++	if r.active == nil {
++		r.active = make(map[workerTURNRoute]int)
++	}
++	r.active[route]++
++	r.mu.Unlock()
++	return func() {
++		r.mu.Lock()
++		if r.active[route] == 1 {
++			delete(r.active, route)
++		} else {
++			r.active[route]--
++		}
++		r.mu.Unlock()
++	}
++}
++
++func (r *groupTURNRoutes) preferred(current workerTURNRoute, alternateOnly bool) (workerTURNRoute, bool) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++
++	var alternative workerTURNRoute
++	var found bool
++	for route := range r.active {
++		if route.target != current.target {
++			alternative, found = route, true
++		} else if !alternateOnly {
++			return current, true
++		}
++	}
++	return alternative, found
++}
++
+ // WorkerGroup:
+-// Запускает 9 потоков с одними кредами. Ротации нет — работает до смерти воркеров.
++// Запускает потоки с одними кредами. При сбое DTLS воркер пробует следующий TURN.
+ func WorkerGroup(
+ 	ctx context.Context,
+ 	groupID int,
+@@ -121,9 +167,9 @@ func WorkerGroup(
+ 		}
+ 	}
+ 
+-	var configSent int32
+-	if !getConfig {
+-		configSent = 1
++	var config *sessionConfigRequest
++	if getConfig && configCh != nil {
++		config = &sessionConfigRequest{output: configCh}
+ 	}
+ 
+ 	// Doze-mode пауза
+@@ -155,9 +201,9 @@ func WorkerGroup(
+ 	log.Printf("[ГРУППА #%d] Креды OK, TURN %s, воркеров: %d", groupID, strings.Join(creds.TurnURLs, ", "), len(workerIDs))
+ 	markDiagCredsReady()
+ 
+-	var configRequestInFlight int32
+ 	var wg sync.WaitGroup
+ 	var credsMu sync.RWMutex
++	routes := new(groupTURNRoutes)
+ 	var refreshMu sync.Mutex
+ 	var lastCredRefresh atomic.Int64
+ 
+@@ -184,6 +230,7 @@ func WorkerGroup(
+ 
+ 		credsMu.Lock()
+ 		creds = &Credentials{User: u, Pass: p, TurnURLs: urls, CacheStreamID: credStreamID}
++		routes = new(groupTURNRoutes)
+ 		credsMu.Unlock()
+ 		lastCredRefresh.Store(time.Now().Unix())
+ 		log.Printf("[TURN] Креды обновлены после %s, TURN %s", reason, strings.Join(urls, ", "))
+@@ -227,8 +274,9 @@ func WorkerGroup(
+ 				}
+ 			}
+ 
+-			shouldGetConfig := getConfig
+ 			attempt := 0
++			turnIndex := wid
++			firstSession := true
+ 			quotaStreak := 0 // сколько раз подряд VK ответил «квота исчерпана»
+ 
+ 			for {
+@@ -236,38 +284,40 @@ func WorkerGroup(
+ 					return
+ 				}
+ 
+-				getConf := false
+-				if shouldGetConfig && atomic.LoadInt32(&configSent) == 0 {
+-					getConf = atomic.CompareAndSwapInt32(&configRequestInFlight, 0, 1)
+-				}
+-				var cc chan<- string
+-				if getConf {
+-					cc = configCh
+-				}
+-
+ 				credsMu.RLock()
+ 				credsSnapshot := *creds
+ 				credsSnapshot.TurnURLs = cloneStringSlice(creds.TurnURLs)
++				routeState := routes
+ 				credsMu.RUnlock()
+ 
+ 				sessStarted := time.Now()
+-				configDelivered, sessErr := RunSession(ctx, tp, peer, d, localPort,
+-					getConf, cc, wid, &credsSnapshot, deviceID, password, stats, allocateTicker.C)
+-
+-				quotaRetry := false
+-				fastRetry := false
+-				if getConf {
+-					if configDelivered {
+-						atomic.StoreInt32(&configSent, 1)
+-					} else {
+-						atomic.StoreInt32(&configRequestInFlight, 0)
++				target, sessErr := selectTurnTarget(tp, credsSnapshot.TurnURLs, turnIndex)
++				route := workerTURNRoute{target: target, index: turnIndex}
++				if sessErr == nil {
++					if firstSession {
++						if preferred, ok := routeState.preferred(route, false); ok {
++							route = preferred
++						}
+ 					}
++					sessErr = RunSession(ctx, tp, peer, d, localPort,
++						config, wid, route, routeState, &credsSnapshot, deviceID, password, stats, allocateTicker.C)
+ 				}
++				firstSession = false
+ 
++				quotaRetry := false
++				fastRetry := false
+ 				if sessErr != nil {
+ 					if ctx.Err() != nil {
+ 						return
+ 					}
++					if errors.Is(sessErr, errDTLSHandshake) || errors.Is(sessErr, errWrapAuthTimeout) {
++						turnIndex = route.index + 1
++						if errors.Is(sessErr, errSilentTURNRelay) {
++							if preferred, ok := routeState.preferred(route, true); ok {
++								turnIndex = preferred.index
++							}
++						}
++					}
+ 					errStr := sessErr.Error()
+ 					errStrLower := strings.ToLower(errStr)
+ 					fastRetry = strings.Contains(errStrLower, "broken pipe") ||
+diff --git a/go_client/session.go b/go_client/session.go
+index ebda1d1..11081ea 100644
+--- a/go_client/session.go
++++ b/go_client/session.go
+@@ -3,6 +3,7 @@ package main
+ import (
+ 	"context"
+ 	"crypto/tls"
++	"errors"
+ 	"fmt"
+ 	"log"
+ 	"math/rand"
+@@ -109,10 +110,19 @@ var handshakeSem = make(chan struct{}, 16)
+ // дальше ждать бесполезно, лучше переподключить поток. Было 50 с.
+ const dtlsHandshakeTimeout = 20 * time.Second
+ 
++// Keep the full timeout unless the relay is silent and another route already works.
++const dtlsRelayFallbackDelay = 2 * time.Second
++
+ // dtlsFlightInterval — как часто DTLS повторяет потерянный полёт
+ // (по умолчанию в pion 1 с).
+ const dtlsFlightInterval = 500 * time.Millisecond
+ 
++var (
++	errDTLSHandshake   = errors.New("DTLS хендшейк")
++	errWrapAuthTimeout = errors.New("WRAP_AUTH_TIMEOUT: DTLS timeout, пароль/WRAP не подтверждён")
++	errSilentTURNRelay = errors.New("TURN-реле не ответило, доступен рабочий маршрут")
++)
++
+ // NullLoggerFactory подавляет логи pion
+ type NullLoggerFactory struct{}
+ 
+@@ -137,29 +147,26 @@ func RunSession(
+ 	peer *net.UDPAddr,
+ 	d *Dispatcher,
+ 	localPort string,
+-	getConfig bool,
+-	configCh chan<- string,
++	config *sessionConfigRequest,
+ 	sessionID int,
++	route workerTURNRoute,
++	routes *groupTURNRoutes,
+ 	creds *Credentials,
+ 	deviceID, password string,
+ 	stats *Stats,
+ 	allocateGate <-chan time.Time,
+-) (bool, error) {
+-	configDelivered := false
++) error {
+ 	var firstWrapUp uint32
+ 	var firstWrapDown uint32
+ 	var firstWireWrite uint32
+ 	var firstWireRead uint32
+ 
+-	target, err := selectTurnTarget(tp, creds.TurnURLs, sessionID)
+-	if err != nil {
+-		return false, err
+-	}
++	target := route.target
+ 	turnAddr := target.Addr
+ 
+ 	turnConn, turnConnCloser, err := dialTURNConn(ctx, target)
+ 	if err != nil {
+-		return false, err
++		return err
+ 	}
+ 	defer turnConnCloser.Close()
+ 
+@@ -188,12 +195,12 @@ func RunSession(
+ 		LoggerFactory:          &NullLoggerFactory{},
+ 	})
+ 	if err != nil {
+-		return false, fmt.Errorf("TURN клиент: %w", err)
++		return fmt.Errorf("TURN клиент: %w", err)
+ 	}
+ 	defer tc.Close()
+ 
+ 	if err = tc.Listen(); err != nil {
+-		return false, fmt.Errorf("TURN Listen: %w", err)
++		return fmt.Errorf("TURN Listen: %w", err)
+ 	}
+ 
+ 	// Глобальный rate-limit на сам момент TURN Allocate (не только на старт
+@@ -208,7 +215,7 @@ func RunSession(
+ 		select {
+ 		case <-allocateGate:
+ 		case <-ctx.Done():
+-			return false, ctx.Err()
++			return ctx.Err()
+ 		}
+ 	}
+ 
+@@ -219,9 +226,9 @@ func RunSession(
+ 		}
+ 		errStr := err.Error()
+ 		if strings.Contains(errStr, "Quota") || strings.Contains(errStr, "486") {
+-			return false, fmt.Errorf("TURN квота: %w", err)
++			return fmt.Errorf("TURN квота: %w", err)
+ 		}
+-		return false, fmt.Errorf("TURN Allocate: %w", err)
++		return fmt.Errorf("TURN Allocate: %w", err)
+ 	}
+ 	defer relay.Close()
+ 
+@@ -259,11 +266,11 @@ func RunSession(
+ 		// ─── Прямой режим: RTP-obfs AEAD прямо поверх TURN relay, без DTLS ───
+ 		obfsCfg, obfsErr := NewObfsConfig(tp.ObfsMode)
+ 		if obfsErr != nil {
+-			return false, fmt.Errorf("RTP-obfs config: %w", obfsErr)
++			return fmt.Errorf("RTP-obfs config: %w", obfsErr)
+ 		}
+ 		obfsWriteState, obfsErr := NewObfsState()
+ 		if obfsErr != nil {
+-			return false, fmt.Errorf("RTP-obfs state: %w", obfsErr)
++			return fmt.Errorf("RTP-obfs state: %w", obfsErr)
+ 		}
+ 		obfsWriteState.OfferExtension()
+ 		activeConn = &obfsDirectConn{
+@@ -285,11 +292,11 @@ func RunSession(
+ 		if useWrap {
+ 			dtlsObfsCfg, err = NewObfsConfig(tp.ObfsMode)
+ 			if err != nil {
+-				return false, fmt.Errorf("RTP-obfs config: %w", err)
++				return fmt.Errorf("RTP-obfs config: %w", err)
+ 			}
+ 			obfsWriteState, err = NewObfsState()
+ 			if err != nil {
+-				return false, fmt.Errorf("RTP-obfs state: %w", err)
++				return fmt.Errorf("RTP-obfs state: %w", err)
+ 			}
+ 			obfsWriteState.OfferExtension()
+ 		}
+@@ -379,14 +386,14 @@ func RunSession(
+ 		// DTLS с поддержкой Connection ID (без SNI)
+ 		cert, err := selfsign.GenerateSelfSigned()
+ 		if err != nil {
+-			return false, fmt.Errorf("генерация сертификата: %w", err)
++			return fmt.Errorf("генерация сертификата: %w", err)
+ 		}
+ 
+ 		// Acquire handshake semaphore
+ 		select {
+ 		case handshakeSem <- struct{}{}:
+ 		case <-sessCtx.Done():
+-			return false, sessCtx.Err()
++			return sessCtx.Err()
+ 		}
+ 
+ 		dtlsCfg := &dtls.Config{
+@@ -403,26 +410,42 @@ func RunSession(
+ 		dtlsConn, err := dtls.Client(pipeB, peer, dtlsCfg)
+ 		if err != nil {
+ 			<-handshakeSem
+-			return false, fmt.Errorf("DTLS клиент: %w", err)
++			return fmt.Errorf("DTLS клиент: %w", err)
+ 		}
+ 
+ 		hctx, hcancel := context.WithTimeout(sessCtx, dtlsHandshakeTimeout)
++		probeCtx, fallback := context.WithCancelCause(hctx)
++		probeTimer := time.AfterFunc(dtlsRelayFallbackDelay, func() {
++			if atomic.LoadUint32(&firstWrapUp) == 0 {
++				if _, ok := routes.preferred(route, true); ok {
++					fallback(errSilentTURNRelay)
++				}
++			}
++		})
+ 		log.Printf("[ВОРКЕР #%d] [DTLS] Рукопожатие с %s через %s", sessionID, peer, turnAddr)
+-		err = dtlsConn.HandshakeContext(hctx)
++		err = dtlsConn.HandshakeContext(probeCtx)
++		probeTimer.Stop()
++		cause := context.Cause(probeCtx)
++		fallback(nil)
+ 		hcancel()
+ 		<-handshakeSem // RELEASE SEMAPHORE IMMEDIATELY AFTER HANDSHAKE
+ 
+ 		if err != nil {
+ 			dtlsConn.Close()
++			if errors.Is(cause, errSilentTURNRelay) {
++				return fmt.Errorf("%w: %w", errDTLSHandshake, cause)
++			}
+ 			if useWrap {
+ 				errStr := strings.ToLower(err.Error())
+ 				if strings.Contains(errStr, "deadline") || strings.Contains(errStr, "timeout") {
+-					return false, fmt.Errorf("WRAP_AUTH_TIMEOUT: DTLS timeout, пароль/WRAP не подтверждён")
++					return errWrapAuthTimeout
+ 				}
+ 			}
+-			return false, fmt.Errorf("DTLS хендшейк: %w", err)
++			return fmt.Errorf("%w: %w", errDTLSHandshake, err)
+ 		}
+ 		log.Printf("[ВОРКЕР #%d] [DTLS] Соединение с %s установлено", sessionID, peer)
++		disconnect := routes.connected(route)
++		defer disconnect()
+ 		activeConn = dtlsConn
+ 	}
+ 	defer activeConn.Close()
+@@ -430,49 +453,11 @@ func RunSession(
+ 	stats.ActiveConnections.Add(1)
+ 	defer stats.ActiveConnections.Add(-1)
+ 
+-	// Запрос конфига
+-	if getConfig && configCh != nil && tp.RawMode {
+-		ip, dnsCSV, mtu, confErr := RequestRawConfig(activeConn, deviceID, password)
+-		if confErr != nil {
+-			errStr := confErr.Error()
+-			if strings.Contains(errStr, "FATAL_AUTH") {
+-				return false, confErr
+-			}
+-			log.Printf("[ВОРКЕР #%d] Ошибка RAW-конфига: %v", sessionID, confErr)
+-		} else if ip != "" {
+-			conf := fmt.Sprintf("RAWCONF:%s|%s|%d", ip, dnsCSV, mtu)
+-			select {
+-			case configCh <- conf:
+-				configDelivered = true
+-				log.Printf("[ВОРКЕР #%d] RAW-конфиг получен, IP туннеля %s", sessionID, ip)
+-			default:
+-				configDelivered = true
+-				log.Printf("[ВОРКЕР #%d] RAW-конфиг уже получен другим воркером", sessionID)
+-			}
+-		} else {
+-			log.Printf("[ВОРКЕР #%d] Сервер пока не выдал IP туннеля, повторю позже", sessionID)
+-		}
+-	} else if getConfig && configCh != nil {
+-		conf, confErr := RequestConfig(activeConn, localPort, deviceID, password)
+-		if confErr != nil {
+-			errStr := confErr.Error()
+-			if strings.Contains(errStr, "FATAL_AUTH") {
+-				return false, confErr
+-			}
+-			log.Printf("[ВОРКЕР #%d] Ошибка конфига: %v", sessionID, confErr)
+-		} else if conf != "" {
+-			select {
+-			case configCh <- conf:
+-				configDelivered = true
+-				log.Printf("[ВОРКЕР #%d] Конфиг получен", sessionID)
+-			default:
+-				configDelivered = true
+-				log.Printf("[ВОРКЕР #%d] Конфиг уже получен другим воркером", sessionID)
+-			}
+-		} else {
+-			log.Printf("[ВОРКЕР #%d] Сервер пока не выдал WireGuard-конфиг, повторю позже", sessionID)
+-		}
+-	} else {
++	requested, err := config.fetch(sessCtx, activeConn, tp.RawMode, sessionID, localPort, deviceID, password)
++	if err != nil {
++		return err
++	}
++	if !requested {
+ 		if authErr := SendAuth(activeConn, deviceID, password); authErr != nil {
+ 			log.Printf("[ВОРКЕР #%d] Ошибка авторизации: %v", sessionID, authErr)
+ 		}
+@@ -696,10 +681,62 @@ func RunSession(
+ 	log.Printf("[СЕССИЯ #%d] Завершена", sessionID)
+ 	select {
+ 	case sessionErr := <-sessionErrCh:
+-		return configDelivered, sessionErr
++		return sessionErr
+ 	default:
+ 	}
+-	return configDelivered, nil
++	return nil
++}
++
++// Reserve the config request only once the transport is ready. A worker
++// stuck in TURN or DTLS must not prevent another worker from requesting it.
++type sessionConfigRequest struct {
++	mu        sync.Mutex
++	output    chan<- string
++	delivered bool
++}
++
++func (r *sessionConfigRequest) fetch(ctx context.Context, conn net.Conn, raw bool, id int, port, device, password string) (bool, error) {
++	if r == nil {
++		return false, nil
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if err := ctx.Err(); err != nil {
++		return false, err
++	}
++	if r.delivered {
++		return false, nil
++	}
++
++	var config string
++	var err error
++	if raw {
++		var ip, dns string
++		var mtu int
++		ip, dns, mtu, err = RequestRawConfig(conn, device, password)
++		if err == nil && ip != "" {
++			config = fmt.Sprintf("RAWCONF:%s|%s|%d", ip, dns, mtu)
++		}
++	} else {
++		config, err = RequestConfig(conn, port, device, password)
++	}
++	if err != nil {
++		if strings.Contains(err.Error(), "FATAL_AUTH") {
++			return true, err
++		}
++		log.Printf("[ВОРКЕР #%d] Ошибка конфига: %v", id, err)
++		return true, nil
++	}
++	if config == "" {
++		log.Printf("[ВОРКЕР #%d] Сервер пока не выдал конфиг, повторю позже", id)
++		return true, nil
++	}
++	// The output has room for one config and this is its only sender.
++	// Keep the reply even if the relay closes immediately after returning it.
++	r.output <- config
++	r.delivered = true
++	log.Printf("[ВОРКЕР #%d] Конфиг получен", id)
++	return true, nil
+ }
+ 
+ func RunPing(
+diff --git a/go_client/config_worker_test.go b/go_client/config_worker_test.go
+new file mode 100644
+index 0000000..c807ab9
+--- /dev/null
++++ b/go_client/config_worker_test.go
+@@ -0,0 +1,190 @@
++package main
++
++import (
++	"context"
++	"crypto/tls"
++	"fmt"
++	"net"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/pion/dtls/v3"
++	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
++	"github.com/pion/turn/v5"
++)
++
++func TestConfigRequestedByConnectedWorker(t *testing.T) {
++	checkConfigThroughTURN(t, turnWorkerTest{ids: []int{1, 2}, ready: 1})
++}
++
++func TestWorkerRetriesOnAnotherTURNRelay(t *testing.T) {
++	checkConfigThroughTURN(t, turnWorkerTest{ids: []int{1}, ready: 1})
++}
++
++func TestSilentTURNWorkerTakesWorkingRelayBeforeFullTimeout(t *testing.T) {
++	checkConfigThroughTURN(t, turnWorkerTest{ids: []int{1, 2}, ready: 2, silent: true})
++}
++
++func TestNewWorkerStartsOnWorkingRelay(t *testing.T) {
++	checkConfigThroughTURN(t, turnWorkerTest{ids: []int{2, 4, 6, 8, 10, 12, 14, 16, 1}, ready: 9, preferWorking: true})
++}
++
++type turnWorkerTest struct {
++	ids           []int
++	ready         int
++	silent        bool
++	preferWorking bool
++}
++
++// A peer that receives nothing produces a real DTLS handshake timeout.
++type silentTestRelay struct {
++	*turn.RelayAddressGeneratorStatic
++}
++
++func (r silentTestRelay) AllocatePacketConn(config turn.AllocateListenerConfig) (net.PacketConn, net.Addr, error) {
++	conn, addr, err := r.RelayAddressGeneratorStatic.AllocatePacketConn(config)
++	return silentTestPacketConn{conn}, addr, err
++}
++
++type silentTestPacketConn struct{ net.PacketConn }
++
++func (silentTestPacketConn) WriteTo(p []byte, _ net.Addr) (int, error) { return len(p), nil }
++
++func checkConfigThroughTURN(t *testing.T, test turnWorkerTest) {
++	t.Helper()
++	const groupID = 1741
++	const realm, password = "test", "turn-password"
++	const config = "[Interface]\nAddress = 10.77.0.2/32"
++	now := time.Now()
++	user := fmt.Sprintf("%d:test", now.Add(8*time.Hour).Unix())
++	var blockedRequests atomic.Int32
++	startRelay := func(allow bool) string {
++		t.Helper()
++		socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { _ = socket.Close() })
++		generator := &turn.RelayAddressGeneratorStatic{
++			RelayAddress: net.IPv4(127, 0, 0, 1),
++			Address:      "127.0.0.1",
++		}
++		var relayGenerator turn.RelayAddressGenerator = generator
++		if !allow && test.silent {
++			relayGenerator = silentTestRelay{generator}
++		}
++		server, err := turn.NewServer(turn.ServerConfig{
++			Realm: realm,
++			AuthHandler: func(ra *turn.RequestAttributes) (string, []byte, bool) {
++				if !allow {
++					blockedRequests.Add(1)
++				}
++				return user, turn.GenerateAuthKey(user, realm, password), ra.Username == user
++			},
++			PacketConnConfigs: []turn.PacketConnConfig{{
++				PacketConn:            socket,
++				RelayAddressGenerator: relayGenerator,
++				PermissionHandler:     func(net.Addr, net.IP) bool { return allow || test.silent },
++			}},
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { _ = server.Close() })
++		return socket.LocalAddr().String()
++	}
++
++	goodRelay, blockedRelay := startRelay(true), startRelay(false)
++	reply := fmt.Sprintf(`{"turn_server":{"urls":["turn:%s","turn:%s"],"username":%q,"credential":%q}}`,
++		goodRelay, blockedRelay, user, password)
++	withFakeSource(t, fakeTeams(t, now, reply))
++	oldMode := getVkAuthMode()
++	setVkAuthMode(vkAuthModeTeams)
++	t.Cleanup(func() { setVkAuthMode(oldMode) })
++	t.Cleanup(func() {
++		credentialsStore.mu.Lock()
++		delete(credentialsStore.caches, getCacheID(groupID*100))
++		credentialsStore.mu.Unlock()
++	})
++
++	cert, err := selfsign.GenerateSelfSigned()
++	if err != nil {
++		t.Fatal(err)
++	}
++	server, err := dtls.Listen("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, &dtls.Config{
++		Certificates:         []tls.Certificate{cert},
++		ExtendedMasterSecret: dtls.RequireExtendedMasterSecret,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer server.Close()
++
++	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
++	request := make(chan string, test.ready)
++	go func() {
++		for i := 0; i < test.ready; i++ {
++			conn, err := server.Accept()
++			if err != nil {
++				return
++			}
++			go func() {
++				defer conn.Close()
++				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
++				buf := make([]byte, 1024)
++				if n, err := conn.Read(buf); err == nil {
++					command, _, _ := strings.Cut(string(buf[:n]), ":")
++					request <- command
++					if command == "GETCONF" {
++						_, _ = conn.Write([]byte(config))
++					}
++					if test.ready > 1 {
++						<-ctx.Done()
++					}
++				}
++			}()
++		}
++	}()
++
++	stats := NewStats()
++	dispatcher := NewDispatcherPendingTUN(ctx, stats)
++	defer dispatcher.Shutdown()
++	configCh := make(chan string, 1)
++	done := make(chan struct{})
++	var paused int32
++	go func() {
++		defer close(done)
++		// Worker 1 starts on the blocked relay. Worker 2 starts on the working relay.
++		WorkerGroup(ctx, groupID, 0, &TurnParams{Hashes: []string{teamsLinkPlaceholder}}, server.Addr().(*net.UDPAddr),
++			dispatcher, "9000", true, configCh, test.ids, &paused, "test-device", "test-secret", stats, nil, nil)
++	}()
++	defer func() { cancel(); <-done }()
++	select {
++	case got := <-request:
++		if got != "GETCONF" {
++			t.Fatalf("connected worker sent %q before the tunnel had a config", got)
++		}
++	case <-ctx.Done():
++		t.Fatal("connected worker did not contact the server")
++	}
++	select {
++	case got := <-configCh:
++		if got != config {
++			t.Fatalf("config = %q, want %q", got, config)
++		}
++	case <-ctx.Done():
++		t.Fatal("connected worker did not deliver the config")
++	}
++	for i := 1; i < test.ready; i++ {
++		select {
++		case <-request:
++		case <-ctx.Done():
++			t.Fatalf("only %d of %d workers reached the server before the deadline", i, test.ready)
++		}
++	}
++	if test.preferWorking && blockedRequests.Load() != 0 {
++		t.Fatal("late worker tried the blocked relay although a working relay was already active")
++	}
++}

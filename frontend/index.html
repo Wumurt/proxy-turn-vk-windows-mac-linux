@@ -99,6 +99,7 @@
 
       <!-- Подключение -->
       <section id="tab-connect" class="tab-panel active">
+        <p id="system-vpn-notice" class="proxy-status" hidden aria-live="polite"></p>
         <div class="card">
           <div class="card-title">Быстрая вставка wdtt:// или qwdtt:// ссылки</div>
           <div class="row-flex">
@@ -351,6 +352,7 @@
 
       <!-- Роутинг -->
       <section id="tab-routing" class="tab-panel hidden">
+        <p id="system-vpn-split-hint" class="hint" hidden>Эти правила действуют на системный IPv4-трафик. Чтобы применить изменения, сохраните правила и переподключитесь.</p>
         <div class="routing-head">
           <div id="routing-status" class="proxy-status disconnected">● Правила не загружены</div>
           <div class="row-flex">
@@ -394,23 +396,43 @@
             </button>
           </div>
           <details class="advanced-block rr-advanced">
-            <summary>Справка по правилам (формат и политики)</summary>
+            <summary>Памятка по маршрутизации</summary>
             <p class="hint hint--spaced">
-              Формат: <code>geosite-category-ru</code>, <code>geoip-private</code>,
-              а также встроенные правила <code>domain:example.com</code> (точно),
-              <code>domain-suffix:example.com</code> (домен + поддомены),
-              <code>keyword:text</code>, <code>regex:\.example\.com$</code>,
-              <code>cidr:10.0.0.0/8</code>, <code>ip:1.2.3.4</code> — они работают без скачивания правил.
-              Правила применяются сверху вниз — первое совпадение выигрывает.
-              Политики: <b>block</b> (заблокировать), <b>direct</b> (напрямую, в обход туннеля),
-              <b>proxy</b> (через туннель).
-              <br>Трафик, к которому не подошло ни одно правило, направляется по выбору
-              «Трафик по умолчанию» (вверху): <b>proxy</b> / <b>direct</b> / <b>block</b>.
-              <br>Подсказки: начните вводить, чтобы увидеть доступные правила.
-              <br>Кнопка «Текст» вверху карточки открывает все правила одним текстом:
-              одна строка — одно правило (<code>правило = политика</code>, <code>-&gt;</code> тоже
-              понимается), <code>#</code> в начале — правило выключено, <code>//</code> — комментарий.
-              Повторное нажатие («Список») проверяет текст и возвращает список.
+              <b>Трафик по умолчанию</b> действует, если соединение не подошло ни под одно правило.
+              Выберите <b>ЧС</b> (<code>proxy</code>), чтобы обычно пользоваться туннелем.
+              Выберите <b>БС</b> (<code>direct</code>), чтобы по умолчанию подключаться напрямую.
+              Правила проверяются сверху вниз. Срабатывает первое подходящее.
+            </p>
+            <p class="hint hint--spaced">
+              <b>Локальная сеть напрямую.</b> В режиме ЧС нажмите <b>Текст</b> и добавьте
+              <code>cidr:192.168.1.0/24 = direct</code>. Префикс <code>cidr:</code> означает
+              диапазон IP-адресов. В этом примере и роутер <code>192.168.1.1</code>,
+              и принтер <code>192.168.1.42</code> попадают в одну подсеть.
+              В Ubuntu до подключения выполните <code>ip -4 route show default</code>,
+              затем <code>ip -4 route show scope link</code>. Найдите строку с тем же именем
+              подключения после <code>dev</code> и подставьте первое значение из неё, включая число после черты.
+            </p>
+            <p class="hint hint--spaced">
+              <b>Отдельные сайты.</b> В режиме ЧС строка <code>domain:vk.com = direct</code>
+              открывает VK напрямую. В режиме БС строка <code>domain:github.com = proxy</code>
+              отправляет GitHub через туннель. Строка <code>domain:example.net = block</code> блокирует example.net.
+              Берите имя из адресной строки сайта, например <code>www.example.org</code>.
+              После редактирования нажмите <b>Сохранить</b>.
+            </p>
+            <p class="hint hint--spaced">
+              <b>Отдельные программы в системном VPN на Linux.</b> Подключите VPN и полностью
+              закройте нужную программу. Для обычной установки VLC её можно запустить напрямую
+              командой <code>windtt --app-route=direct -- vlc</code>. Для запуска установленной
+              FileZilla через туннель используйте <code>windtt --app-route=proxy -- filezilla</code>.
+              Подтвердите запрос прав. Snap и Flatpak могут использовать отдельные группы процессов.
+            </p>
+            <p class="hint hint--spaced">
+              В редакторе <b>Текст</b> каждое правило занимает одну строку.
+              Знак <code>#</code> в начале выключает правило, а <code>//</code> обозначает комментарий.
+              Нажмите <b>Список</b>, чтобы проверить текст и вернуться к списку.
+              В системном VPN доступны <code>domain:</code>, <code>domain-suffix:</code>,
+              <code>ip:</code> и <code>cidr:</code>. В режиме прокси также доступны
+              <code>keyword:</code>, <code>regex:</code> и скачиваемые группы <code>geosite</code> и <code>geoip</code>.
             </p>
           </details>
           <div id="rr-input-row" class="row-flex rr-input-wrap">

@@ -186,6 +186,7 @@ body, .app-shell, .sidebar, .main, .content, .card,
   text-align: left;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur-fast) var(--ease);
 }
+.tab[hidden] { display: none; }
 .tab .ico { width: 17px; height: 17px; }
 .tab:hover { background: var(--bg-hover); color: var(--text-1); }
 .tab:active { transform: scale(.985); }
