@@ -100,6 +100,18 @@
       <!-- Подключение -->
       <section id="tab-connect" class="tab-panel active">
         <p id="system-vpn-notice" class="proxy-status" hidden aria-live="polite"></p>
+        <details class="advanced-block tab-guide">
+          <summary>Памятка по подключению</summary>
+          <p><b>Есть ссылка.</b> Вставьте её и нажмите <b>Разобрать</b>.
+            Ссылка <code>wdtt://…</code> заполнит поля, а <code>qwdtt://config?…</code> импортирует профиль.</p>
+          <p><b>Настройка вручную.</b> Введите адрес VPS с портом WinDTT и пароль туннеля
+            в поле <b>Secret</b>. В режиме <b>VK Teams</b> звонок создаётся автоматически.
+            В режиме <b>Аккаунт VK</b> можно создать звонки после входа в VK.
+            Для анонимного входа добавьте ссылку на готовый звонок.</p>
+          <p>Нажмите <b>Подключить</b>. Для программ, которые используют системный HTTP-прокси,
+            включите <b>Системный прокси</b> в шапке. На Ubuntu для системного IPv4-трафика
+            откройте <b>WinDTT — Системный VPN</b> из меню приложений.</p>
+        </details>
         <div class="card">
           <div class="card-title">Быстрая вставка wdtt:// или qwdtt:// ссылки</div>
           <div class="row-flex">
@@ -290,6 +302,18 @@
 
         <div id="proxy-status-label" class="proxy-status disconnected">● Локальный прокси выключен</div>
 
+        <details class="advanced-block tab-guide">
+          <summary>Памятка по прокси</summary>
+          <p><b>Для одной программы.</b> Подключите туннель и нажмите <b>Запустить</b>.
+            В настройках программы выберите SOCKS5 или HTTP и укажите адрес и порт из этой вкладки.
+            По умолчанию это <code>127.0.0.1:1080</code> для SOCKS5 и <code>127.0.0.1:1081</code> для HTTP.
+            Если включена авторизация, укажите тот же логин и пароль.</p>
+          <p><b>Для программ с системными настройками.</b> Переключатель <b>Системный прокси</b>
+            в шапке работает отдельно. Правила WinDTT действуют на соединения, которые поступили в прокси.</p>
+          <p>Оставьте хост <code>127.0.0.1</code> для доступа только с этого компьютера.
+            Если открываете доступ с других устройств через <code>0.0.0.0</code>, включите авторизацию.</p>
+        </details>
+
         <div class="card">
           <div class="card-title">Настройки прокси</div>
           <div class="fields">
@@ -395,15 +419,16 @@
               <span class="btn-label">Текст</span>
             </button>
           </div>
-          <details class="advanced-block rr-advanced">
+          <details class="advanced-block tab-guide">
             <summary>Памятка по маршрутизации</summary>
-            <p class="hint hint--spaced">
+            <p>
               <b>Трафик по умолчанию</b> действует, если соединение не подошло ни под одно правило.
               Выберите <b>ЧС</b> (<code>proxy</code>), чтобы обычно пользоваться туннелем.
               Выберите <b>БС</b> (<code>direct</code>), чтобы по умолчанию подключаться напрямую.
               Правила проверяются сверху вниз. Срабатывает первое подходящее.
+              В обычном режиме правила применяются к прокси, а в системном VPN на Linux — к системному IPv4-трафику.
             </p>
-            <p class="hint hint--spaced">
+            <p>
               <b>Локальная сеть напрямую.</b> В режиме ЧС нажмите <b>Текст</b> и добавьте
               <code>cidr:192.168.1.0/24 = direct</code>. Префикс <code>cidr:</code> означает
               диапазон IP-адресов. В этом примере и роутер <code>192.168.1.1</code>,
@@ -412,21 +437,21 @@
               затем <code>ip -4 route show scope link</code>. Найдите строку с тем же именем
               подключения после <code>dev</code> и подставьте первое значение из неё, включая число после черты.
             </p>
-            <p class="hint hint--spaced">
+            <p>
               <b>Отдельные сайты.</b> В режиме ЧС строка <code>domain:vk.com = direct</code>
               открывает VK напрямую. В режиме БС строка <code>domain:github.com = proxy</code>
               отправляет GitHub через туннель. Строка <code>domain:example.net = block</code> блокирует example.net.
               Берите имя из адресной строки сайта, например <code>www.example.org</code>.
               После редактирования нажмите <b>Сохранить</b>.
             </p>
-            <p class="hint hint--spaced">
+            <p>
               <b>Отдельные программы в системном VPN на Linux.</b> Подключите VPN и полностью
               закройте нужную программу. Для обычной установки VLC её можно запустить напрямую
               командой <code>windtt --app-route=direct -- vlc</code>. Для запуска установленной
               FileZilla через туннель используйте <code>windtt --app-route=proxy -- filezilla</code>.
               Подтвердите запрос прав. Snap и Flatpak могут использовать отдельные группы процессов.
             </p>
-            <p class="hint hint--spaced">
+            <p>
               В редакторе <b>Текст</b> каждое правило занимает одну строку.
               Знак <code>#</code> в начале выключает правило, а <code>//</code> обозначает комментарий.
               Нажмите <b>Список</b>, чтобы проверить текст и вернуться к списку.
@@ -475,6 +500,16 @@
 
       <!-- Deploy -->
       <section id="tab-deploy" class="tab-panel hidden">
+        <details class="advanced-block tab-guide">
+          <summary>Памятка по установке сервера</summary>
+          <p>Эта вкладка предназначена для установки <code>wdtt-server</code> на ваш VPS.
+            Для подключения к готовому серверу используйте вкладку <b>Подключение</b>.</p>
+          <p><b>SSH и туннель.</b> SSH-логин и пароль дают доступ к VPS.
+            Пароль туннеля вводится в поле <b>Secret</b> при подключении.
+            В диалоге SSH сверяйте отпечаток ключа с данными сервера.</p>
+          <p><b>Действующий VPS.</b> Установка может остановить работающий сервис ещё до проверки
+            обязательных данных. Для обновления рабочего сервера используйте проверенный установщик.</p>
+        </details>
         <div class="deploy-layout">
 
           <!-- Левая панель — поля -->
@@ -569,6 +604,15 @@
 
       <!-- WireGuard -->
       <section id="tab-wg" class="tab-panel hidden">
+        <details class="advanced-block tab-guide">
+          <summary>Памятка по конфигурации WireGuard</summary>
+          <p>После подключения в режиме <b>VPN (WireGuard)</b> сервер присылает конфигурацию.
+            Для работы встроенного туннеля достаточно подключиться на первой вкладке.</p>
+          <p><b>Для внешнего клиента.</b> Нажмите <b>Скачать .conf</b>, чтобы сохранить файл.
+            Если в строке <code>Endpoint</code> указан <code>127.0.0.1</code>, внешний клиент подключается
+            через WinDTT на этом же компьютере. Оставьте WinDTT запущенным.</p>
+          <p>Храните файл .conf как пароль. В строке <code>PrivateKey</code> находится закрытый ключ.</p>
+        </details>
         <div class="card">
           <div class="card-title">WireGuard конфиг</div>
           <p class="hint hint--spaced">Конфиг загружается автоматически при подключении туннеля. Можно также открыть существующий .conf файл.</p>
@@ -604,6 +648,16 @@ PersistentKeepalive = 25
 
       <!-- Логи -->
       <section id="tab-logs" class="tab-panel hidden">
+        <details class="advanced-block tab-guide">
+          <summary>Памятка по журналам</summary>
+          <p><b>Туннель не подключается.</b> Откройте <b>Общий</b> и выберите <b>Warn</b>
+            или <b>Error</b>. Чтобы увидеть события перед ошибкой, вернитесь к фильтру <b>Все</b>.</p>
+          <p><b>Сайт открывается не через тот маршрут.</b> В <b>Подключениях</b> найдите его
+            адрес. Для соединений через прокси там видна политика <code>proxy</code>,
+            <code>direct</code> или <code>block</code>.</p>
+          <p>Для обращения за помощью сохраните журнал кнопкой с дискетой. При экспорте
+            WinDTT скрывает пароли и адреса. Перед отправкой проверьте содержимое файла.</p>
+        </details>
         <div class="log-panel-inner">
           <div class="log-header">
             <div class="log-tabs">
@@ -631,6 +685,15 @@ PersistentKeepalive = 25
 
       <!-- Настройки -->
       <section id="tab-settings" class="tab-panel hidden">
+        <details class="advanced-block tab-guide">
+          <summary>Памятка по настройкам</summary>
+          <p><b>Трей.</b> При сворачивании в трей туннель продолжает работать.
+            Для полного выхода выберите <b>Выход</b> в меню значка WinDTT.</p>
+          <p><b>Восстановление связи.</b> Включите перезапуск после сна или при смене сети,
+            если связь часто пропадает после пробуждения или перехода на другую сеть Wi‑Fi.</p>
+          <p><b>Перенос настроек.</b> Нажмите <b>Экспорт</b>, чтобы сохранить резервную копию.
+            <b>Импорт</b> заменяет текущие настройки. В экспортированном JSON могут быть пароли профилей.</p>
+        </details>
         <div class="card">
           <h3 class="settings-title">Системный трей</h3>
           <label class="tray-option" title="При закрытии окна программа продолжит работать в системном трее">
@@ -673,6 +736,14 @@ PersistentKeepalive = 25
 
       <!-- Справка -->
       <section id="tab-help" class="tab-panel hidden">
+        <details class="advanced-block tab-guide">
+          <summary>Как читать статус соединения</summary>
+          <p><b>Воркеры</b> — параллельные соединения с сервером. Например, <code>12/24</code>
+            означает, что из 24 соединений готовы 12. Остальные могут подключиться позже.</p>
+          <p><b>Трафик</b> показывает объём переданных данных, а <b>скорость</b> — текущий обмен.
+            Если при открытии сайта счётчики стоят на нуле, проверьте способ подключения программы
+            к WinDTT и откройте <b>Логи</b>.</p>
+        </details>
         <div class="card">
           <pre class="help-text" id="help-text"></pre>
         </div>
@@ -688,6 +759,7 @@ PersistentKeepalive = 25
     <h3 class="modal-title" id="profile-modal-title">Название профиля</h3>
     <label class="modal-label" for="profile-modal-input">Имя профиля</label>
     <input id="profile-modal-input" type="text" class="inp" placeholder="Например: Сервер 1">
+    <p class="hint hint--spaced">Это имя видно в списке профилей на вкладке «Подключение».</p>
     <div class="modal-btns">
       <button class="btn" onclick="closeProfileModal()">Отмена</button>
       <button class="btn btn-primary" id="profile-modal-ok">ОК</button>
