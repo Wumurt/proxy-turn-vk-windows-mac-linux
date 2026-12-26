@@ -965,7 +965,44 @@ body.light .rr-text-error { color: #b91c1c; }
 }
 .advanced-block[open] summary::before { transform: rotate(45deg); margin-top: 2px; }
 .advanced-block summary:hover { color: var(--text-1); }
-.rr-advanced { margin-bottom: 12px; }
+
+/* Памятки вкладок */
+.tab-guide {
+  flex: none;
+  margin: 0 0 12px;
+  border-inline-start: 2px solid var(--accent);
+  background: var(--bg-inset);
+}
+.tab-guide > summary {
+  border-radius: var(--r-xs);
+  color: var(--text-1);
+  font-weight: 600;
+}
+.tab-guide > summary::before { color: var(--accent); }
+.tab-guide > summary:hover { background: var(--accent-soft); }
+.tab-guide > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tab-guide[open] > summary { border-bottom: 1px solid var(--border); }
+.tab-guide > p {
+  max-width: 84ch;
+  margin: 9px 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.tab-guide b { color: var(--text-1); }
+.tab-guide code {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--bg-elev);
+  color: var(--text-1);
+  font: .9em var(--font-mono);
+}
 
 /* ══════════ WireGuard ══════════ */
 .wg-conf {
